@@ -95,6 +95,13 @@
                 "$ref": "#/$defs/chiralKey"
               }
             },
+            "mirrored_keys": {
+              "description": "LDB-F76 (API 1.41): mirrored keys, a letter on TWO positions of keys (one per hand). `prefer` = which copy types after a key; `except` = contexts of 1-2 code points typed just before the key after which the preference is turned around (a space is legal). absent reads as [].",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/mirroredKey"
+              }
+            },
             "adaptive_swaps": {
               "type": "array",
               "items": {
@@ -292,6 +299,36 @@
               "items": {
                 "type": "string"
               }
+            }
+          }
+        },
+        "mirroredKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "prefer"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "description": "exactly one code point (checked in validate()): the mirrored letter, on exactly two positions of keys"
+            },
+            "prefer": {
+              "enum": [
+                "opposite",
+                "same"
+              ],
+              "description": "which copy of the letter types after a key: the opposite-hand copy or the same-hand copy"
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2
+              },
+              "description": "contexts of exactly 1 or 2 code points typed just before the key, after which the preference is turned around; absent == []"
             }
           }
         },

@@ -376,6 +376,8 @@ function validateChiralHandAmbiguity(p: Payload): ErrBody | null {
   const chiralKeys = p.magic?.chiral_keys ?? [];
   if (chiralKeys.length === 0) return null;
   const ambiguous = bothHandsChars(p.keys);
+  // LDB-F76: a mirrored letter is on both hands by definition; the compile treats it as handless for every other chiral key (inert), so it never needs an except.
+  for (const mk of p.magic?.mirrored_keys ?? []) ambiguous.delete(mk.key);
   if (ambiguous.size === 0) return null;
   const rawInputs = new Set((p.magic?.rules ?? []).map((r) => r.inputs));
   for (const ck of chiralKeys) {
@@ -419,6 +421,33 @@ function collectMagicChars(m: MagicIntent): Set<string> {
     for (const c of sw.swap ?? []) if (typeof c === "string") out.add(c);
   }
   return out;
+}
+
+// LDB-F76 (API 1.41): the checks a mirrored key owes the compile, and nothing more (akldb stores more, refuses less). Its `key` is one code point on
+// EXACTLY two positions of `keys` (0, 1 or 3+ is refused); it is neither a magic key nor a chiral key; no letter is named twice. Both copies on the
+// same hand is stored (the client shows the error, the compile emits nothing); `except` contexts are not checked against `keys`.
+function validateMirroredKeys(p: Payload): ErrBody | null {
+  const list = p.magic?.mirrored_keys ?? [];
+  if (list.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const k of p.keys) if (k.char !== undefined) counts.set(k.char, (counts.get(k.char) ?? 0) + 1);
+  const magicChars = new Set((p.magic?.magic_keys ?? []).map((k) => k.key));
+  const chiralChars = new Set((p.magic?.chiral_keys ?? []).map((k) => k.key));
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length; i++) {
+    const mk = list[i]!;
+    const path = `/magic/mirrored_keys/${i}/key`;
+    if (!isSingleChar(mk.key)) return { error: "invalid_payload", message: `mirrored_keys[].key must be a single character, got ${JSON.stringify(mk.key)}`, path };
+    if (seen.has(mk.key)) return { error: "invalid_payload", message: `duplicate mirrored_keys.key ${JSON.stringify(mk.key)}`, path };
+    seen.add(mk.key);
+    if (magicChars.has(mk.key)) return { error: "invalid_payload", message: `${JSON.stringify(mk.key)} is both a magic key and a mirrored key -- a key is one or the other`, path };
+    if (chiralChars.has(mk.key)) return { error: "invalid_payload", message: `${JSON.stringify(mk.key)} is both a chiral key and a mirrored key -- a key is one or the other`, path };
+    const n = counts.get(mk.key) ?? 0;
+    if (n !== 2) {
+      return { error: "invalid_payload", message: `mirrored_keys[].key ${JSON.stringify(mk.key)} must be on exactly two positions of keys (one per hand), found ${n}`, path };
+    }
+  }
+  return null;
 }
 
 function validateMagicKeysUnique(p: Payload): ErrBody | null {
@@ -605,6 +634,9 @@ export function validate(p: unknown): ValidationResult {
     };
   }
 
+  const mirrorErr = validateMirroredKeys(payload);
+  if (mirrorErr) return { ok: false, error: mirrorErr };
+
   const uniqueErr = validateMagicKeysUnique(payload);
   if (uniqueErr) return { ok: false, error: uniqueErr };
 
@@ -621,7 +653,7 @@ export function validate(p: unknown): ValidationResult {
   const combosErr = validateCombos(payload.combos, keys);
   if (combosErr) return { ok: false, error: combosErr };
 
-  const rows = computeRows(payload.magic, keys);
+  const rows = computeRows(payload.magic, keys, payload.keys);
   const collision = findCollision(rows);
   if (collision) {
     return {
@@ -645,7 +677,7 @@ export function validate(p: unknown): ValidationResult {
 // every format's own compile step is now just a named export, not a
 // registry-dispatched method. Logic byte-identical to the old `lower()`.
 export function compileMagic(p: Payload): Row[] {
-  return resolveRows(computeRows(p.magic, charMap(p.keys))).map(({ inputs, output, type }) => ({ inputs, output, type }));
+  return resolveRows(computeRows(p.magic, charMap(p.keys), p.keys)).map(({ inputs, output, type }) => ({ inputs, output, type }));
 }
 
 export function hasMagic(p: Payload): boolean {

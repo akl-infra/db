@@ -254,7 +254,10 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 // 40 (2026-11-24, LDB-API4/LDB-CORS4): every response carries `X-Request-ID` (a valid client-supplied
 //   one is echoed, else minted) and `Server-Timing: akldb;dur=<ms>`; both are exposed to browsers, with
 //   `Timing-Allow-Origin: *`, and a preflight may ask for `X-Request-ID`. No body, route or status change.
-export const WIRE_VERSION = 40;
+// 41 (2026-11-29, LDB-F76/LDB-F77): spark/1 `magic.mirrored_keys` (mirrored keys, a letter on two positions of `keys`):
+//   optional array of {key, prefer, except?}; `computeRows` compiles the left-hand copy as a chiral key over a stand-in
+//   character. Additive to the accepted payload language; no stored shape change; no migration.
+export const WIRE_VERSION = 41;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));
