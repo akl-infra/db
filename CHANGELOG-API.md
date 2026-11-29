@@ -45,18 +45,22 @@ unknown field, a `prefer` outside the enum, and an `except` item of 0 or 3+ code
 points. Stored, not refused: both copies on the same hand (the client shows an
 error; the compile emits nothing), `except` contexts that are not on the board.
 A mirrored letter is on both hands by definition, so it never trips the "char on
-both hands" refusal for other chiral keys (it is inert as their scaffold char).
+both hands" refusal for other chiral keys (it is not a prior key of theirs; its two
+stand-ins are).
 
 Compiled rows (`lower`, mana2/1's `magic.rules`): when the two copies are on
-KNOWN, DIFFERENT hands, the left-hand copy takes a stand-in character (the first
-private-use code point from U+E000 not used by `keys`, successive for several
-mirrored keys, in `mirrored_keys` order) and compiles as the chiral key
-`{key: stand-in, opposite|same: letter}`; rows `c+stand-in -> c+letter` are
-emitted for the hand `prefer` names, and the right copy stays the letter.
-`except`: a 1-character entry `e` replaces the row `e+stand-in` with the other
-preference for `e`'s hand (none removes it); a 2-character entry `ab` is the
-three-character row `a b stand-in -> a b X`, `X` the other preference by `b`'s
-hand (the identity row when that is empty). Entries without a hand are inert.
+KNOWN, DIFFERENT hands, BOTH copies take a stand-in character (the first two
+private-use code points from U+E000 not used by `keys`, left copy first;
+successive pairs for several mirrored keys, in `mirrored_keys` order; the letter
+itself is not a key of the compile). Each stand-in compiles exactly as the chiral
+key `{key: stand-in, opposite|same: letter}` (its hand is its copy's) with
+`except` as its flip list, so after every prior key with a hand exactly one copy
+emits `c+stand-in -> c+letter` (prefer same: the copy on `c`'s hand; opposite:
+the copy on the other hand; an except context turns that around). Prior keys are
+every board key with a hand and both stand-ins. `except`: a 1-character entry `e`
+turns the choice around after `e`; a 2-character entry `ab` is the named row
+`a b stand-in -> a b letter` for the copy not chosen at `b`'s hand and the
+identity row for the other. Entries without a hand are inert.
 No rows otherwise. A rule set without `mirrored_keys` compiles byte for byte as
 before. Additive: no stored shape change, no migration.
 

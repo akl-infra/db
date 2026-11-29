@@ -281,17 +281,19 @@ API 1.41; saltorbit 2026-11-29).** A letter `L` on exactly two positions of
 `keys`, one per hand. `prefer` (`opposite`/`same`) picks which copy types after
 a key; `except` holds 1- or 2-code-point contexts (a space is legal) that turn
 the preference around. Regular chiral keys are untouched. Compile: with the two
-copies on known, different hands (thumbs belong to their hand), the left-hand
-copy takes a stand-in character S (first private-use code point from U+E000 not
-in `keys`; successive ones for several entries) and compiles through the chiral
-loop as `{key: S, opposite|same: L}`; the right copy stays `L`. A one-character
-`except` entry `e` replaces the row `e+S` with the other preference for `e`'s
-hand (empty removes it); a two-character `ab` is the row `a b S -> a b X`, `X`
-the other preference by `b`'s hand, or the identity row when that is empty;
+copies on known, different hands (thumbs belong to their hand), BOTH copies take
+a stand-in character (S_left, S_right: the first two private-use code points from
+U+E000 not in `keys`, left copy first; successive pairs for several entries) and
+each compiles through the chiral loop as `{key: S, opposite|same: L}` with
+`except` as its flip list; the letter itself is not a key of the compile. After
+every prior key with a hand exactly one copy types `L` (same: the copy on its
+hand; opposite: the other). A one-character `except` entry `e` turns that around
+after `e`; a two-character `ab` is the named row `a b S -> a b L` for the copy not
+chosen at `b`'s hand and the identity row for the other;
 no-hand entries are inert; an adaptive swap on the same trigger and key wins.
 Same-hand, unknown-hand or not-two-position pairs compile nothing (stored, not
 refused: the client shows the error). The mirrored letter has no single hand,
-so it is inert as the scaffold character of every chiral key and exempt from the
+so it is not a prior key of any chiral key (its two stand-ins are) and exempt from the
 both-hands refusal (`magic_needs_unique_key`) for them.
 
 *`db/formats/spark/1/magic.ts:272-284`. LDB-F15.*

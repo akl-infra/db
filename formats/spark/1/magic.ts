@@ -125,7 +125,7 @@ export interface ChiralKey {
 
 // LDB-F76 (API 1.41): a MIRRORED KEY -- a letter that sits on two positions of `keys`, one per hand. `prefer` says which copy types after
 // a key (the opposite-hand copy / the same-hand copy); `except` lists contexts of 1-2 code points typed just before the key (a space is legal)
-// after which the preference is turned around. The compile (`computeRows`) turns the LEFT-hand copy into a chiral key over a stand-in character.
+// after which the preference is turned around. The compile (`computeRows`) turns BOTH copies into chiral keys over stand-in characters.
 export interface MirroredKey {
   key: string;
   prefer: "opposite" | "same";
@@ -179,14 +179,15 @@ function freshStandIn(taken: Set<string>): string {
 
 interface MirrorPlan {
   letter: string;
-  stand: string;
+  left: string; // the stand-in of the LEFT-hand copy
+  right: string; // the stand-in of the RIGHT-hand copy
   prefer: "opposite" | "same";
   flip: string[];
   from: string;
 }
 
 // The mirrored keys that compile: letter on exactly two positions with known, different hands (L/R by the finger's first letter, thumbs included).
-// Each gets a stand-in for its LEFT-hand copy, in `mirrored_keys` order. Everything else (same hand, unknown hand, not two positions) compiles nothing.
+// Each gets two stand-ins (left copy first, then right), in `mirrored_keys` order. Everything else (same hand, unknown hand, not two positions) compiles nothing.
 function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): MirrorPlan[] {
   const list = m.mirrored_keys ?? [];
   if (list.length === 0 || all === undefined) return [];
@@ -201,7 +202,7 @@ function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): Mirror
     if (at.length !== 2) return;
     const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null));
     if (hs[0] === null || hs[1] === null || hs[0] === hs[1]) return;
-    plans.push({ letter: mk.key, stand: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]` });
+    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]` });
   });
   return plans;
 }
@@ -326,12 +327,13 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   const m = magic ?? {};
   // LDB-F77: mirrored keys need BOTH positions of the letter, which the char-keyed `keys` map cannot give; `allKeys` is `Payload.keys`.
   const mirrors = planMirrors(m, allKeys);
-  // A compiling mirrored key is, as far as the other rows go, the same two keys the site compiles: the stand-in (the left-hand copy) is a key of hand L, the letter
-  // (the right-hand copy) of hand R, each a prior key like any other (the char-keyed `keys` map cannot hold both positions of the letter).
-  const standHand = new Map<string, "L" | "R">(mirrors.map((p) => [p.stand, "L"]));
-  const letterHand = new Map<string, "L" | "R">(mirrors.map((p) => [p.letter, "R"]));
-  const chiralHand = (ch: string): "L" | "R" | null => standHand.get(ch) ?? letterHand.get(ch) ?? handOf(keys, ch);
-  const standChars = mirrors.map((p) => p.stand);
+  // A compiling mirrored key is, as far as the other rows go, the two stand-in keys the site compiles (left copy hand L, right copy hand R), each a prior key like
+  // any other; the letter itself is NOT a key of the compile (the char-keyed `keys` map cannot hold both positions of it).
+  const standHand = new Map<string, "L" | "R">();
+  for (const p of mirrors) { standHand.set(p.left, "L"); standHand.set(p.right, "R"); }
+  const mirrorLetters = new Set(mirrors.map((p) => p.letter));
+  const chiralHand = (ch: string): "L" | "R" | null => standHand.get(ch) ?? (mirrorLetters.has(ch) ? null : handOf(keys, ch));
+  const priorChars = (): string[] => [...layoutChars(keys, mirrorLetters), ...standHand.keys()];
   const magicKeys = m.magic_keys ?? [];
   const chiralKeys = m.chiral_keys ?? [];
   const swaps = m.adaptive_swaps ?? [];
@@ -439,7 +441,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   chiralKeys.forEach((ck, i) => {
     const exceptSet = new Set(ck.except ?? []);
     const kh = handOf(keys, ck.key);
-    for (const c of [...layoutChars(keys, new Set()), ...standChars]) {
+    for (const c of priorChars()) {
       if (exceptSet.has(c)) continue;
       const h = chiralHand(c);
       if (h === null || kh === null) continue; // no hand on either side -> this construct produces nothing here (a documented zero-row case, 01 §4.1 in the interop writeup)
@@ -455,10 +457,10 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
     }
   });
 
-  // LDB-F77: each compiling mirrored key is the chiral entry {key: stand-in, opposite|same: letter} of the LEFT-hand copy (hand L), rows emitted over the stand-in.
-  // `except` is the flip list: a 1-character entry e swaps the ordinary row `e+stand` for the OTHER value by e's hand (an empty value removes the row); a
-  // 2-character entry `ab` is the three-character row `a b stand -> a b X`, X the other value by b's hand (the identity row when that value is empty). Entries
-  // without a hand (off the board, a mirrored letter, whitespace) are inert.
+  // LDB-F77 (exact): each compiling mirrored key is TWO chiral entries {key: stand-in, opposite|same: letter}, one per copy (the stand-in's hand is its copy's),
+  // so after every prior char exactly one copy types the letter. `except` is the flip list: a 1-character entry e turns the choice around after e; a 2-character
+  // entry `ab` is the named row `a b S -> a b L` for the copy S that is NOT chosen at b's hand without the flip, and the identity row `a b S -> a b S` for the
+  // other. Entries without a hand (off the board, a mirrored letter, whitespace) are inert.
   for (const mp of mirrors) {
     const val: ChiralValue = { kind: "char", char: mp.letter };
     const same = mp.prefer === "same" ? val : null;
@@ -470,20 +472,22 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
       if (cps.length === 1) flip1.add(cps[0]!);
       else if (cps.length === 2) flip2.set(e, [cps[0]!, cps[1]!]);
     }
-    for (const c of [...layoutChars(keys, new Set()), ...standChars]) {
-      const h = chiralHand(c);
-      if (h === null) continue;
-      const base = h === "L" ? same : opposite;
-      const other = h === "L" ? opposite : same;
-      const v = flip1.has(c) ? other : base;
-      if (v == null) continue;
-      rows.push({ inputs: c + mp.stand, output: c + (v as { char: string }).char, type: "chiral", from: mp.from });
-    }
-    for (const [a, b] of flip2.values()) {
-      const bh = chiralHand(b);
-      if (bh === null) continue;
-      const v = bh === "L" ? opposite : same;
-      rows.push({ inputs: a + b + mp.stand, output: a + b + (v == null ? mp.stand : (v as { char: string }).char), type: "chiral", from: mp.from });
+    for (const [stand, sh] of [[mp.left, "L"], [mp.right, "R"]] as const) {
+      for (const c of priorChars()) {
+        const h = chiralHand(c);
+        if (h === null) continue;
+        const base = h === sh ? same : opposite;
+        const other = h === sh ? opposite : same;
+        const v = flip1.has(c) ? other : base;
+        if (v == null) continue;
+        rows.push({ inputs: c + stand, output: c + (v as { char: string }).char, type: "chiral", from: mp.from });
+      }
+      for (const [a, b] of flip2.values()) {
+        const bh = chiralHand(b);
+        if (bh === null) continue;
+        const v = bh === sh ? opposite : same;
+        rows.push({ inputs: a + b + stand, output: a + b + (v == null ? stand : (v as { char: string }).char), type: "chiral", from: mp.from });
+      }
     }
   }
 
