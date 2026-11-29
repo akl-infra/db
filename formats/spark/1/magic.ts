@@ -326,9 +326,12 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   const m = magic ?? {};
   // LDB-F77: mirrored keys need BOTH positions of the letter, which the char-keyed `keys` map cannot give; `allKeys` is `Payload.keys`.
   const mirrors = planMirrors(m, allKeys);
-  // A mirrored letter whose pair compiles is on both hands by definition: as the scaffold character of a chiral key it has no single hand (inert).
-  const bothHands = new Set(mirrors.map((p) => p.letter));
-  const chiralHand = (ch: string): "L" | "R" | null => (bothHands.has(ch) ? null : handOf(keys, ch));
+  // A compiling mirrored key is, as far as the other rows go, the same two keys the site compiles: the stand-in (the left-hand copy) is a key of hand L, the letter
+  // (the right-hand copy) of hand R, each a prior key like any other (the char-keyed `keys` map cannot hold both positions of the letter).
+  const standHand = new Map<string, "L" | "R">(mirrors.map((p) => [p.stand, "L"]));
+  const letterHand = new Map<string, "L" | "R">(mirrors.map((p) => [p.letter, "R"]));
+  const chiralHand = (ch: string): "L" | "R" | null => standHand.get(ch) ?? letterHand.get(ch) ?? handOf(keys, ch);
+  const standChars = mirrors.map((p) => p.stand);
   const magicKeys = m.magic_keys ?? [];
   const chiralKeys = m.chiral_keys ?? [];
   const swaps = m.adaptive_swaps ?? [];
@@ -436,7 +439,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   chiralKeys.forEach((ck, i) => {
     const exceptSet = new Set(ck.except ?? []);
     const kh = handOf(keys, ck.key);
-    for (const c of layoutChars(keys, new Set())) {
+    for (const c of [...layoutChars(keys, new Set()), ...standChars]) {
       if (exceptSet.has(c)) continue;
       const h = chiralHand(c);
       if (h === null || kh === null) continue; // no hand on either side -> this construct produces nothing here (a documented zero-row case, 01 §4.1 in the interop writeup)
@@ -467,7 +470,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
       if (cps.length === 1) flip1.add(cps[0]!);
       else if (cps.length === 2) flip2.set(e, [cps[0]!, cps[1]!]);
     }
-    for (const c of layoutChars(keys, new Set())) {
+    for (const c of [...layoutChars(keys, new Set()), ...standChars]) {
       const h = chiralHand(c);
       if (h === null) continue;
       const base = h === "L" ? same : opposite;
