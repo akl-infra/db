@@ -73,8 +73,9 @@ describe("[LDB-F76] mirrored_keys: schema and validation", () => {
   it("[LDB-F76] the mirrored letter is on both hands without tripping the both-hands refusal for another chiral key", () => {
     const p = withM([OPP], KEYS, { chiral_keys: [{ key: "t", same: { kind: "char", char: "x" }, opposite: { kind: "repeat" } }] });
     expect(spark1.validate(p)).toEqual({ ok: true });
-    // inert as that key's scaffold char: no row `y t`; a genuinely ambiguous OTHER letter still trips it
-    expect(Object.keys(rowsOf(p))).not.toContain("yt");
+    // each copy is a prior key of its own hand for that key (the site compiles both): the right copy `y` and the stand-in
+    expect(Object.keys(rowsOf(p))).toEqual(expect.arrayContaining(["yt", `${S}t`]));
+    // a genuinely ambiguous OTHER letter still trips it
     const twoA = [...KEYS, { char: "a", row: 2, col: 9, finger: "RP" }];
     expect(err({ ...p, keys: twoA })?.error).toBe("magic_needs_unique_key");
   });
@@ -92,15 +93,15 @@ describe("[LDB-F76] mirrored_keys: schema and validation", () => {
 
 describe("[LDB-F77] mirrored_keys: compile", () => {
   it("[LDB-F77] prefer opposite: rows after right-hand keys only, over the stand-in; the right copy stays y", () => {
-    expect(rowsOf(withM([OPP]))).toEqual({ [`j${S}`]: "jy", [`l${S}`]: "ly", [`o${S}`]: "oy" });
+    expect(rowsOf(withM([OPP]))).toEqual({ [`j${S}`]: "jy", [`l${S}`]: "ly", [`o${S}`]: "oy", [`y${S}`]: "yy" }); // (y, the right copy, is a prior key too)
   });
   it("[LDB-F77] prefer same: rows after left-hand keys only (the mirrored y itself has no single hand)", () => {
-    expect(rowsOf(withM([SAME]))).toEqual({ [`a${S}`]: "ay", [`t${S}`]: "ty", [`k${S}`]: "ky" });
+    expect(rowsOf(withM([SAME]))).toEqual({ [`a${S}`]: "ay", [`t${S}`]: "ty", [`k${S}`]: "ky", [`${S}${S}`]: `${S}y` }); // (the stand-in, a left key, is a prior key too)
   });
   it("[LDB-F77] a one-character except turns the preference around for that character's hand", () => {
     // opposite: a (left) gains a row, j (right) loses its; l, o stay
-    expect(rowsOf(withM([{ ...OPP, except: ["a", "j"] }]))).toEqual({ [`a${S}`]: "ay", [`l${S}`]: "ly", [`o${S}`]: "oy" });
-    expect(rowsOf(withM([{ ...SAME, except: ["a", "j"] }]))).toEqual({ [`j${S}`]: "jy", [`t${S}`]: "ty", [`k${S}`]: "ky" });
+    expect(rowsOf(withM([{ ...OPP, except: ["a", "j"] }]))).toEqual({ [`a${S}`]: "ay", [`l${S}`]: "ly", [`o${S}`]: "oy", [`y${S}`]: "yy" });
+    expect(rowsOf(withM([{ ...SAME, except: ["a", "j"] }]))).toEqual({ [`j${S}`]: "jy", [`t${S}`]: "ty", [`k${S}`]: "ky", [`${S}${S}`]: `${S}y` });
   });
   it("[LDB-F77] a two-character except is a three-character row, the other value by the second character's hand", () => {
     const r = (m: MK) => rowsOf(withM([m]));
@@ -134,7 +135,7 @@ describe("[LDB-F77] mirrored_keys: compile", () => {
   });
   it("[LDB-F77] thumbs belong to their hand", () => {
     const keys: Key[] = [...KEYS.filter((k) => k.col !== 9), { char: "y", row: 3, col: 4, finger: "RT" }];
-    expect(rowsOf(withM([OPP], keys))).toEqual({ [`j${S}`]: "jy", [`l${S}`]: "ly", [`o${S}`]: "oy" });
+    expect(rowsOf(withM([OPP], keys))).toEqual({ [`j${S}`]: "jy", [`l${S}`]: "ly", [`o${S}`]: "oy", [`y${S}`]: "yy" });
   });
   it("[LDB-F77] the stand-in is the first private-use code point not in keys; several mirrored keys take successive ones, in order", () => {
     const keys: Key[] = [
@@ -176,6 +177,7 @@ describe("[LDB-F77] mirrored_keys: compile", () => {
     const km = Object.fromEntries(KEYS.map((k) => [k.char!, k]).reverse());
     const without = computeRows(base as never, km, KEYS).filter((r) => r.inputs !== "yt" && r.inputs !== "yt");
     const withM2 = computeRows({ ...base, mirrored_keys: [OPP] } as never, km, KEYS);
-    expect(withM2.filter((r) => r.from.startsWith("chiral_keys"))).toEqual(without.filter((r) => r.from.startsWith("chiral_keys")));
+    const own = (rows: typeof withM2) => rows.filter((r) => r.from.startsWith("chiral_keys") && !String(r.inputs).includes(S) && !String(r.inputs).startsWith("y")).map((r) => JSON.stringify([r.inputs, r.output]));
+    expect(own(withM2)).toEqual(own(without)); // (the stand-in and the mirrored letter y as prior keys of the other chiral key take their own rows; everything else is as without)
   });
 });
