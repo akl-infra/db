@@ -123,6 +123,15 @@ export interface ChiralKey {
   skip?: true;
 }
 
+// LDB-F76 (API 1.41): a MIRRORED KEY -- a letter that sits on two positions of `keys`, one per hand. `prefer` says which copy types after
+// a key (the opposite-hand copy / the same-hand copy); `except` lists contexts of 1-2 code points typed just before the key (a space is legal)
+// after which the preference is turned around. The compile (`computeRows`) turns the LEFT-hand copy into a chiral key over a stand-in character.
+export interface MirroredKey {
+  key: string;
+  prefer: "opposite" | "same";
+  except?: string[];
+}
+
 export interface AdaptiveSwap {
   trigger: string;
   swap: [string, string];
@@ -145,8 +154,56 @@ export interface RawRule {
 export interface MagicIntent {
   magic_keys?: MagicKey[];
   chiral_keys?: ChiralKey[];
+  mirrored_keys?: MirroredKey[];
   adaptive_swaps?: AdaptiveSwap[];
   rules?: RawRule[];
+}
+
+// The minimum a position list entry must carry for the mirrored compile (spark/1's `Key` satisfies it).
+export interface KeyPos {
+  char?: string;
+  finger: string;
+}
+
+// LDB-F77: the first private-use code point from U+E000 up that no key uses (nor an earlier stand-in) -- deterministic.
+function freshStandIn(taken: Set<string>): string {
+  for (let cp = 0xe000; cp <= 0xf8ff; cp++) {
+    const c = String.fromCodePoint(cp);
+    if (!taken.has(c)) {
+      taken.add(c);
+      return c;
+    }
+  }
+  throw new Error("no free private-use stand-in character");
+}
+
+interface MirrorPlan {
+  letter: string;
+  stand: string;
+  prefer: "opposite" | "same";
+  flip: string[];
+  from: string;
+}
+
+// The mirrored keys that compile: letter on exactly two positions with known, different hands (L/R by the finger's first letter, thumbs included).
+// Each gets a stand-in for its LEFT-hand copy, in `mirrored_keys` order. Everything else (same hand, unknown hand, not two positions) compiles nothing.
+function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): MirrorPlan[] {
+  const list = m.mirrored_keys ?? [];
+  if (list.length === 0 || all === undefined) return [];
+  const taken = new Set<string>();
+  for (const k of all) if (k.char !== undefined) taken.add(k.char);
+  const plans: MirrorPlan[] = [];
+  const seen = new Set<string>();
+  list.forEach((mk, j) => {
+    if (seen.has(mk.key)) return; // the first entry for a letter wins (validate() refuses a second)
+    seen.add(mk.key);
+    const at = all.filter((k) => k.char === mk.key);
+    if (at.length !== 2) return;
+    const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null));
+    if (hs[0] === null || hs[1] === null || hs[0] === hs[1]) return;
+    plans.push({ letter: mk.key, stand: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]` });
+  });
+  return plans;
 }
 
 // A lowered row's inputs/output: a string (two or three literal code points)
@@ -265,8 +322,13 @@ function emission(m: MagicIntent, keys: Record<string, Position>, trigger: strin
 // adaptive swap (two rows, author order), then `rules[]` in author order.
 // Emits EVERY row unconditionally -- collisions are a separate pass
 // (`findCollision`) so `lower()` stays a total, pure mapping.
-export function computeRows(magic: MagicIntent | undefined, keys: Record<string, Position>): LabeledRow[] {
+export function computeRows(magic: MagicIntent | undefined, keys: Record<string, Position>, allKeys?: readonly KeyPos[]): LabeledRow[] {
   const m = magic ?? {};
+  // LDB-F77: mirrored keys need BOTH positions of the letter, which the char-keyed `keys` map cannot give; `allKeys` is `Payload.keys`.
+  const mirrors = planMirrors(m, allKeys);
+  // A mirrored letter whose pair compiles is on both hands by definition: as the scaffold character of a chiral key it has no single hand (inert).
+  const bothHands = new Set(mirrors.map((p) => p.letter));
+  const chiralHand = (ch: string): "L" | "R" | null => (bothHands.has(ch) ? null : handOf(keys, ch));
   const magicKeys = m.magic_keys ?? [];
   const chiralKeys = m.chiral_keys ?? [];
   const swaps = m.adaptive_swaps ?? [];
@@ -376,7 +438,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
     const kh = handOf(keys, ck.key);
     for (const c of layoutChars(keys, new Set())) {
       if (exceptSet.has(c)) continue;
-      const h = handOf(keys, c);
+      const h = chiralHand(c);
       if (h === null || kh === null) continue; // no hand on either side -> this construct produces nothing here (a documented zero-row case, 01 §4.1 in the interop writeup)
       const val = h === kh ? ck.same : ck.opposite;
       if (val == null) continue; // undefined or null: absent, as on akl.gg
@@ -390,11 +452,57 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
     }
   });
 
+  // LDB-F77: each compiling mirrored key is the chiral entry {key: stand-in, opposite|same: letter} of the LEFT-hand copy (hand L), rows emitted over the stand-in.
+  // `except` is the flip list: a 1-character entry e swaps the ordinary row `e+stand` for the OTHER value by e's hand (an empty value removes the row); a
+  // 2-character entry `ab` is the three-character row `a b stand -> a b X`, X the other value by b's hand (the identity row when that value is empty). Entries
+  // without a hand (off the board, a mirrored letter, whitespace) are inert.
+  for (const mp of mirrors) {
+    const val: ChiralValue = { kind: "char", char: mp.letter };
+    const same = mp.prefer === "same" ? val : null;
+    const opposite = mp.prefer === "opposite" ? val : null;
+    const flip1 = new Set<string>();
+    const flip2 = new Map<string, [string, string]>();
+    for (const e of mp.flip) {
+      const cps = typeof e === "string" ? [...e] : [];
+      if (cps.length === 1) flip1.add(cps[0]!);
+      else if (cps.length === 2) flip2.set(e, [cps[0]!, cps[1]!]);
+    }
+    for (const c of layoutChars(keys, new Set())) {
+      const h = chiralHand(c);
+      if (h === null) continue;
+      const base = h === "L" ? same : opposite;
+      const other = h === "L" ? opposite : same;
+      const v = flip1.has(c) ? other : base;
+      if (v == null) continue;
+      rows.push({ inputs: c + mp.stand, output: c + (v as { char: string }).char, type: "chiral", from: mp.from });
+    }
+    for (const [a, b] of flip2.values()) {
+      const bh = chiralHand(b);
+      if (bh === null) continue;
+      const v = bh === "L" ? opposite : same;
+      rows.push({ inputs: a + b + mp.stand, output: a + b + (v == null ? mp.stand : (v as { char: string }).char), type: "chiral", from: mp.from });
+    }
+  }
+
   swaps.forEach((sw, i) => {
     const [a, b] = sw.swap;
     rows.push({ inputs: sw.trigger + a, output: sw.trigger + emission(m, keys, sw.trigger, b), type: "adaptive", from: `adaptive_swaps[${i}]` });
     rows.push({ inputs: sw.trigger + b, output: sw.trigger + emission(m, keys, sw.trigger, a), type: "adaptive", from: `adaptive_swaps[${i}]` });
   });
+
+  // LDB-F77: an adaptive swap on the same trigger and key beats a mirrored three-character row (as it beats the ordinary chiral row: the swap's own row
+  // replaces that one by `inputs`; the three-character row has other `inputs`, so it is dropped here).
+  if (mirrors.length > 0) {
+    const swapInputs = new Set(rows.filter((r) => r.type === "adaptive").map((r) => String(r.inputs)));
+    if (swapInputs.size > 0) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i]!;
+        if (!r.from.startsWith("mirrored_keys[") || typeof r.inputs !== "string") continue;
+        const cps = [...r.inputs];
+        if (cps.length === 3 && swapInputs.has(cps.slice(1).join(""))) rows.splice(i, 1);
+      }
+    }
+  }
 
   rawRules.forEach((r, i) => {
     rows.push({ inputs: r.inputs, output: r.output, type: r.type ?? "raw", from: `rules[${i}]` });
@@ -415,7 +523,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
 // any collision a raw row is part of (akl.gg has no raw rows at all).
 function phaseOf(from: string): number {
   if (/^magic_keys\[\d+\]$/.test(from)) return 0;
-  if (/^chiral_keys\[\d+\]$/.test(from)) return 1;
+  if (/^(chiral|mirrored)_keys\[\d+\]$/.test(from)) return 1;
   if (/^magic_keys\[\d+\]\.rules\[\d+\]$/.test(from)) return 2;
   if (/^adaptive_swaps\[\d+\]$/.test(from)) return 3;
   return 4; // rules[i], the raw escape hatch

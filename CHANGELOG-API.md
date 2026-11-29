@@ -28,6 +28,38 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.41 — `magic.mirrored_keys` (mirrored keys)
+
+A spark/1 `magic` may carry `mirrored_keys`: an array of `{key, prefer, except?}`.
+`key` is one code point, the mirrored letter, which sits on exactly TWO positions
+of the payload's `keys` (a repeated char, as spark/1 already allows). `prefer` is
+`"opposite"` or `"same"`: which copy of the letter types after a key (the
+opposite-hand copy / the same-hand copy). `except` (absent reads as `[]`) lists
+contexts of exactly 1 or 2 code points typed just before the key (a space is
+legal), after which the preference is turned around. `chiral_keys` is unchanged.
+
+Refused (`400 invalid_payload`, path `/magic/mirrored_keys/<i>/key`): a `key`
+that is not on exactly two positions of `keys` (0, 1 or 3+), one that is also a
+magic key or a chiral key, two entries for one letter; the schema refuses an
+unknown field, a `prefer` outside the enum, and an `except` item of 0 or 3+ code
+points. Stored, not refused: both copies on the same hand (the client shows an
+error; the compile emits nothing), `except` contexts that are not on the board.
+A mirrored letter is on both hands by definition, so it never trips the "char on
+both hands" refusal for other chiral keys (it is inert as their scaffold char).
+
+Compiled rows (`lower`, mana2/1's `magic.rules`): when the two copies are on
+KNOWN, DIFFERENT hands, the left-hand copy takes a stand-in character (the first
+private-use code point from U+E000 not used by `keys`, successive for several
+mirrored keys, in `mirrored_keys` order) and compiles as the chiral key
+`{key: stand-in, opposite|same: letter}`; rows `c+stand-in -> c+letter` are
+emitted for the hand `prefer` names, and the right copy stays the letter.
+`except`: a 1-character entry `e` replaces the row `e+stand-in` with the other
+preference for `e`'s hand (none removes it); a 2-character entry `ab` is the
+three-character row `a b stand-in -> a b X`, `X` the other preference by `b`'s
+hand (the identity row when that is empty). Entries without a hand are inert.
+No rows otherwise. A rule set without `mirrored_keys` compiles byte for byte as
+before. Additive: no stored shape change, no migration.
+
 ## 1.40 — Request ids and Server-Timing
 
 Every response carries `X-Request-ID` and `Server-Timing: akldb;dur=<ms>`. A

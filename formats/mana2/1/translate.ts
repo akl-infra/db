@@ -610,7 +610,7 @@ export function fromSpark(p: SparkPayload): Mana2Payload {
   // char's surviving occurrence sits at.
   const magicKeysMap: Record<string, { row: number; col: number; finger: string }> = {};
   for (const [ch, pos] of analysed) magicKeysMap[ch] = { row: pos.row, col: pos.col, finger: pos.finger };
-  const rows = resolveRows(computeRows(p.magic, magicKeysMap)); // LDB-F4: akl.gg's order, last wins
+  const rows = resolveRows(computeRows(p.magic, magicKeysMap, p.keys)); // LDB-F4: akl.gg's order, last wins
   // design/alts/43-skip-magic-wire.md §1: mana2 has no any-middle wildcard
   // (its `_` is a literal), so every skip row -- a `[a, null]` rule or a
   // `skip_repeat` scaffold, the rows whose inputs are an array -- is dropped

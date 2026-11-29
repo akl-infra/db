@@ -27,7 +27,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("[LDB-EM1] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
+  it("[LDB-EM1] [LDB-F78] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
     const has = (f: (p: any) => boolean) => records.some((r) => f(r.payload));
     const magicKeys = (p: any): any[] => p.magic?.magic_keys ?? [];
     const checks: Record<string, boolean> = {
@@ -39,6 +39,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
       "rule after array without null": has((p) => magicKeys(p).some((k) => k.rules?.some((r: any) => Array.isArray(r.after) && !r.after.includes(null)))),
       "magic except": has((p) => magicKeys(p).some((k) => k.except)),
       "chiral": has((p) => p.magic?.chiral_keys?.length),
+      "mirrored key (1.41)": has((p) => p.magic?.mirrored_keys?.some((k: any) => k.except?.length && p.keys.filter((x: any) => x.char === k.key).length === 2)),
       "chiral skip": has((p) => p.magic?.chiral_keys?.some((k: any) => k.skip === true)),
       "chiral null side": has((p) => p.magic?.chiral_keys?.some((k: any) => k.opposite === null)),
       "adaptive swap": has((p) => p.magic?.adaptive_swaps?.length),

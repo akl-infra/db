@@ -5041,6 +5041,25 @@
                         }
                       }
                     },
+                    "mirrored_keys": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "$ref": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "rules": {
                       "type": "object",
                       "fields": {
@@ -5217,6 +5236,78 @@
                         },
                         "type": {
                           "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": {
+                  "type": "array",
+                  "item": {
+                    "type": "string"
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            },
+            "mirroredKey": {
+              "type": "object",
+              "fields": {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "properties": {
+                  "type": "object",
+                  "fields": {
+                    "except": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "maxLength": {
+                              "type": "number"
+                            },
+                            "minLength": {
+                              "type": "number"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "key": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "prefer": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "enum": {
+                          "type": "array",
+                          "item": {
+                            "type": "string"
+                          }
                         }
                       }
                     }

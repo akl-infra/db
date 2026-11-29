@@ -135,3 +135,30 @@ position for that character skips the alt. A space is a valid
 = "after a space, y and h swap"), lowering to `" y" -> " h"` and its mirror.
 Every other trigger, and every magic key, chiral key, swap member and combo
 key, must still be one of the layout's keys (LDB-F22, LDB-F71).
+
+## Mirrored keys (API 1.41)
+
+`magic.mirrored_keys` is an optional array of `{key, prefer, except?}`. `key` is
+one code point, a letter that sits on EXACTLY TWO positions of `keys` (a repeated
+char, one per hand). `prefer` is `"opposite"` or `"same"`: which copy types after
+a key (the opposite-hand copy / the same-hand copy). `except` (absent == `[]`)
+lists contexts of exactly 1 or 2 code points typed just before the key (a space
+is legal) after which the preference is turned around. `chiral_keys` is
+unchanged. akldb refuses a key that is not on exactly two positions, one that is
+also a magic or a chiral key, and two entries for one letter; it stores a pair on
+one hand (the client shows an error, the compile emits nothing) and `except`
+contexts that are not on the board. A mirrored letter is on both hands by
+definition and is inert as the scaffold character of any other chiral key.
+
+Compile (`computeRows(magic, keys, allKeys)`, `allKeys` = `payload.keys`): when
+the copies are on known, different hands, the LEFT-hand copy gets a stand-in
+character (the first private-use code point from U+E000 not in `keys`, successive
+for several entries, in order) and compiles as the chiral key `{key: stand-in,
+opposite|same: letter}`, rows over the stand-in, `from: mirrored_keys[i]`. A
+one-character `except` entry `e` swaps the row `e+stand-in` for the other
+preference by `e`'s hand (no row if empty); a two-character `ab` is a
+three-character row `a b stand-in -> a b X` (`X` by `b`'s hand, the identity row
+if empty); entries without a hand are inert; an adaptive swap on the same
+trigger and key still wins. Otherwise no rows. Without `mirrored_keys` nothing
+compiles differently (LDB-F76, LDB-F77, LDB-F78).
+
