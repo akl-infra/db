@@ -184,6 +184,9 @@ interface MirrorPlan {
   prefer: "opposite" | "same";
   flip: string[];
   from: string;
+  /** the hands of [left, right] (null: unknown); the pair compiles rows only when both are known and differ */
+  hands: ["L" | "R" | null, "L" | "R" | null];
+  on: boolean;
 }
 
 // The mirrored keys that compile: letter on exactly two positions with known, different hands (L/R by the finger's first letter, thumbs included).
@@ -200,9 +203,11 @@ function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): Mirror
     seen.add(mk.key);
     const at = all.filter((k) => k.char === mk.key);
     if (at.length !== 2) return;
-    const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null));
-    if (hs[0] === null || hs[1] === null || hs[0] === hs[1]) return;
-    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]` });
+    // the site lifts every letter on two positions (the left-hand one first, else position order); the pair compiles rows only when the hands are known and differ
+    const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null) as "L" | "R" | null);
+    const swapped = hs[0] === "R" && hs[1] === "L";
+    const hands: [typeof hs[0], typeof hs[0]] = swapped ? [hs[1]!, hs[0]!] : [hs[0]!, hs[1]!];
+    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]`, hands, on: hands[0] !== null && hands[1] !== null && hands[0] !== hands[1] });
   });
   return plans;
 }
@@ -330,7 +335,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   // A compiling mirrored key is, as far as the other rows go, the two stand-in keys the site compiles (left copy hand L, right copy hand R), each a prior key like
   // any other; the letter itself is NOT a key of the compile (the char-keyed `keys` map cannot hold both positions of it).
   const standHand = new Map<string, "L" | "R">();
-  for (const p of mirrors) { standHand.set(p.left, "L"); standHand.set(p.right, "R"); }
+  for (const p of mirrors) { if (p.hands[0]) standHand.set(p.left, p.hands[0]); if (p.hands[1]) standHand.set(p.right, p.hands[1]); }
   const mirrorLetters = new Set(mirrors.map((p) => p.letter));
   const chiralHand = (ch: string): "L" | "R" | null => standHand.get(ch) ?? (mirrorLetters.has(ch) ? null : handOf(keys, ch));
   const priorChars = (): string[] => [...layoutChars(keys, mirrorLetters), ...standHand.keys()];
@@ -462,6 +467,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   // entry `ab` is the named row `a b S -> a b L` for the copy S that is NOT chosen at b's hand without the flip, and the identity row `a b S -> a b S` for the
   // other. Entries without a hand (off the board, a mirrored letter, whitespace) are inert.
   for (const mp of mirrors) {
+    if (!mp.on) continue; // both copies on one hand (or a hand unknown): no rows, though the copies stay prior keys
     const val: ChiralValue = { kind: "char", char: mp.letter };
     const same = mp.prefer === "same" ? val : null;
     const opposite = mp.prefer === "opposite" ? val : null;
