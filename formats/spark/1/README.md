@@ -148,17 +148,19 @@ unchanged. akldb refuses a key that is not on exactly two positions, one that is
 also a magic or a chiral key, and two entries for one letter; it stores a pair on
 one hand (the client shows an error, the compile emits nothing) and `except`
 contexts that are not on the board. A mirrored letter is on both hands by
-definition and is inert as the scaffold character of any other chiral key.
+definition and is not a prior key of any other chiral key (its two stand-ins are).
 
 Compile (`computeRows(magic, keys, allKeys)`, `allKeys` = `payload.keys`): when
-the copies are on known, different hands, the LEFT-hand copy gets a stand-in
-character (the first private-use code point from U+E000 not in `keys`, successive
-for several entries, in order) and compiles as the chiral key `{key: stand-in,
-opposite|same: letter}`, rows over the stand-in, `from: mirrored_keys[i]`. A
-one-character `except` entry `e` swaps the row `e+stand-in` for the other
-preference by `e`'s hand (no row if empty); a two-character `ab` is a
-three-character row `a b stand-in -> a b X` (`X` by `b`'s hand, the identity row
-if empty); entries without a hand are inert; an adaptive swap on the same
+the copies are on known, different hands, BOTH copies get a stand-in character
+(the first two private-use code points from U+E000 not in `keys`, left copy
+first, successive pairs for several entries, in order; the letter is not a key of
+the compile) and each compiles as the chiral key `{key: stand-in, opposite|same:
+letter}` with `except` as its flip list, rows over the stand-in, `from:
+mirrored_keys[i]`. After every prior key with a hand exactly one copy types the
+letter (same: the copy on its hand; opposite: the other). A one-character
+`except` entry `e` turns that around after `e`; a two-character `ab` is the named
+row `a b stand-in -> a b letter` for the copy not chosen at `b`'s hand and the
+identity row for the other; entries without a hand are inert; an adaptive swap on the same
 trigger and key still wins. Otherwise no rows. Without `mirrored_keys` nothing
 compiles differently (LDB-F76, LDB-F77, LDB-F78).
 
