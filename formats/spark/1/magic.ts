@@ -130,6 +130,8 @@ export interface MirroredKey {
   key: string;
   prefer: "opposite" | "same";
   except?: string[];
+  /** which copy types the letter after a prior with no hand (a word start with no thumb space); absent = left */
+  start?: "left" | "right";
 }
 
 export interface AdaptiveSwap {
@@ -183,6 +185,7 @@ interface MirrorPlan {
   right: string; // the stand-in of the RIGHT-hand copy
   prefer: "opposite" | "same";
   flip: string[];
+  start: "left" | "right";
   from: string;
   /** the hands of [left, right] (null: unknown); the pair compiles rows only when both are known and differ */
   hands: ["L" | "R" | null, "L" | "R" | null];
@@ -207,7 +210,7 @@ function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): Mirror
     const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null) as "L" | "R" | null);
     const swapped = hs[0] === "R" && hs[1] === "L";
     const hands: [typeof hs[0], typeof hs[0]] = swapped ? [hs[1]!, hs[0]!] : [hs[0]!, hs[1]!];
-    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], from: `mirrored_keys[${j}]`, hands, on: hands[0] !== null && hands[1] !== null && hands[0] !== hands[1] });
+    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], start: mk.start === "right" ? "right" : "left", from: `mirrored_keys[${j}]`, hands, on: hands[0] !== null && hands[1] !== null && hands[0] !== hands[1] });
   });
   return plans;
 }
@@ -488,6 +491,8 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
         if (v == null) continue;
         rows.push({ inputs: c + stand, output: c + (v as { char: string }).char, type: "chiral", from: mp.from });
       }
+      // a prior with no hand (a word start, no space key with a hand): the word-start copy types the letter
+      if (handOf(keys, " ") === null && (mp.start === "right" ? "R" : "L") === sh) rows.push({ inputs: " " + stand, output: " " + mp.letter, type: "chiral", from: mp.from });
       for (const [a, b] of flip2.values()) {
         const bh = chiralHand(b);
         if (bh === null) continue;
