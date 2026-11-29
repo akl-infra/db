@@ -136,7 +136,8 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1, "maxLength": 2 },
           "description": "contexts of exactly 1 or 2 code points typed just before the key, after which the preference is turned around; absent == []"
-        }
+        },
+        "start": { "enum": ["left", "right"], "description": "which copy types the letter after a prior with no hand (a word start with no thumb space): the copy on the left or the right hand; absent == left" }
       }
     },
     "adaptiveSwap": {

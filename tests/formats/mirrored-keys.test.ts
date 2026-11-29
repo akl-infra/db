@@ -24,7 +24,9 @@ type MK = { key: string; prefer: string; except?: string[] };
 const OPP: MK = { key: "y", prefer: "opposite" };
 const SAME: MK = { key: "y", prefer: "same" };
 const withM = (mirrored_keys: unknown[], keys: Key[] = KEYS, extra: Record<string, unknown> = {}): Payload => ({ keys, magic: { mirrored_keys, ...extra } as never });
-const rowsOf = (p: Payload) => Object.fromEntries(computeRows(p.magic, Object.fromEntries(p.keys.map((k) => [k.char!, k]).reverse()), p.keys).map((r) => [r.inputs as string, r.output as string]));
+const allRows = (p: Payload) => Object.fromEntries(computeRows(p.magic, Object.fromEntries(p.keys.map((k) => [k.char!, k]).reverse()), p.keys).map((r) => [r.inputs as string, r.output as string]));
+// (the rows that start with a space are the word-start row: tested on its own below)
+const rowsOf = (p: Payload) => Object.fromEntries(Object.entries(allRows(p)).filter(([i]) => !i.startsWith(" ")));
 const err = (p: Payload) => { const r = spark1.validate(p); return r.ok ? null : r.error; };
 
 describe("[LDB-F76] mirrored_keys: schema and validation", () => {
@@ -215,3 +217,19 @@ describe("[LDB-F77] mirrored_keys: compile (exact: both copies are stand-ins)", 
     expect(own(withM2)).toEqual(own(without));
   });
 });
+
+describe("[LDB-F76] [LDB-F77] mirrored_keys: word start", () => {
+  it("[LDB-F76] start is left | right, nothing else", () => {
+    for (const start of ["left", "right"]) expect(spark1.validate(withM([{ ...OPP, start }])), start).toEqual({ ok: true });
+    for (const start of ["both", 1, null]) expect(err(withM([{ ...OPP, start }]))?.error, String(start)).toBe("invalid_payload");
+  });
+  it("[LDB-F77] with no hand on the space the left copy (default) or the right copy types the letter after a space; a space key with a hand makes it a prior like any other", () => {
+    const left = Object.keys(allRows(withM([OPP]))).filter((i) => i.startsWith(" "));
+    const right = Object.keys(allRows(withM([{ ...OPP, start: "right" }]))).filter((i) => i.startsWith(" "));
+    expect(left.length).toBe(1);
+    expect(right.length).toBe(1);
+    expect(left[0]).not.toBe(right[0]);
+    expect(Object.keys(allRows(withM([{ ...OPP, start: "right" }], [...KEYS, { char: " ", row: 3, col: 5, finger: "RT" }]))).filter((i) => i.startsWith(" "))).toEqual([]); // (akldb rows no whitespace prior: LDB-F43)
+  });
+});
+

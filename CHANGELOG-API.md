@@ -640,3 +640,5 @@ derived shape.
 
 Baseline: `GET /v1/meta`, the read routes, and `WIRE_VERSION`-folded
 ETag/304 caching (`design/layout-db/07-implementation-phase1.md` S6).
+
+- 1.41 addendum: `magic.mirrored_keys[].start` (`left` | `right`, absent == left): which copy types the letter after a prior with no hand (a word start with no thumb space). The `mana2/1` projection of a mirrored layout is LOSSY by design (mana2 has no repeated key: one copy of the letter survives and the rows name the stand-in copies); it stays well-formed and is not held (owner decision 2026-11-29: ship as is).

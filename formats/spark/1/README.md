@@ -164,3 +164,5 @@ identity row for the other; entries without a hand are inert; an adaptive swap o
 trigger and key still wins. Otherwise no rows. Without `mirrored_keys` nothing
 compiles differently (LDB-F76, LDB-F77, LDB-F78).
 
+
+`mirrored_keys[].start` (`left` | `right`, absent == left, LDB-F76/F77): the copy that types the letter when the prior has no hand (a word start with no thumb space). The mana2/1 projection of a mirrored layout is lossy (one copy of the letter survives; the rows name the stand-in copies).
