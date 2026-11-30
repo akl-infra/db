@@ -207,6 +207,22 @@ describe("[LDB-P1] PATCH {format, fingermap|magic}: that format's scope", () => 
     expect(row).toMatchObject({ rev: record.formatRev, has_alts: 0 });
   });
 
+  it("[LDB-F82] shift alone -> 200, payload.shift set, kind updated, no flag; a bad shift -> 400 with its own path", async () => {
+    const record = await seed();
+    const headers = ownerHeaders(`tok-${uniqueName("shift")}`);
+    const bad = await patch(record.id, headers, { format: "spark/1", shift: { keys: [{ key: "a" }, { key: "a" }] } }, `"spark:${record.formatRev}"`);
+    expect(bad.status).toBe(400);
+    await expect(bad.json()).resolves.toMatchObject({ error: "invalid_payload", path: "/shift/keys/1/key" });
+    const shift = { keys: [{ key: "a", for: "left" }], pairs: [{ base: "b", shifted: null }] };
+    const res = await patch(record.id, headers, { format: "spark/1", shift }, `"spark:${record.formatRev}"`);
+    expect(res.status).toBe(200);
+    const body = await res.json<{ formats: Record<string, { rev: number }>; payload: { shift: unknown } }>();
+    expect(body.formats["spark/1"]!.rev).toBe(record.formatRev + 1);
+    expect(body.payload.shift).toEqual(shift);
+    const events = await eventsFor(record.id);
+    expect(events.at(-1)).toMatchObject({ kind: "updated", detail: { fields: ["shift"] } });
+  });
+
   it("[LDB-F46] combos alone -> 200, has_combos true, payload.combos set (two-key seed)", async () => {
     const twoKeyed = { keys: [{ char: "a", row: 0, col: 0, finger: "LP" }, { char: "b", row: 0, col: 1, finger: "RP" }] };
     const input: CommitInput = {

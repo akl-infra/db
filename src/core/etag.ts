@@ -267,7 +267,11 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   chiral key's `except`, an adaptive swap's trigger); it is still refused as a magic key, a chiral key or a swap member.
 //   `compileMagic` expands a key-keyed context (a chiral row, a swap trigger, an except) to both copies and a repeat after a
 //   copy emits the letter. A refusal removed: additive to the accepted payload language; no stored shape change; no migration.
-export const WIRE_VERSION = 43;
+// 44 (2026-11-30, LDB-F82): spark/1 gains one additive optional top-level field, `shift` (one-shot
+//   shift: `keys` entries {key, for?} naming the shift keys, optional `pairs` overrides), plus the PATCH
+//   edit `shift` (`setShift`). Stored as written; `?format=mana2/1` drops it (no mana2 idiom, like `alts`).
+//   No envelope flag, no migration; every payload valid before stays valid and reads the same.
+export const WIRE_VERSION = 44;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

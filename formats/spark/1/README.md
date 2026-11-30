@@ -126,6 +126,45 @@ alts. `mana2/1` continues its documented omission of all alternate fingerings.
 See [integration handoff](../../../docs/fuzzy-v1-integration.md) for client
 requirements and local verification.
 
+## One-shot shift (API 1.44)
+
+An optional top-level `shift` declares the layout's shift keys for analyzers:
+
+```json
+"shift": {
+  "keys": [
+    { "key": "⇧", "for": "right" },
+    { "key": "⇪", "for": "left" }
+  ],
+  "pairs": [
+    { "base": "'", "shifted": "_" },
+    { "base": ";", "shifted": null }
+  ]
+}
+```
+
+`keys` (required, at least one entry) lists shift keys in priority order.
+`key` is one code point (not checked against the layout), no two entries the same;
+`for` (`"left"` or `"right"`, optional) is the hand of the keys it shifts, not
+where it sits; absent means both hands. `pairs` (optional) overrides the
+reader's default (US) shift pairs: `base` one code point, `shifted` one code
+point or `null` (nothing when shifted), no two entries with the same `base`.
+An entry whose char is on no key declares a shift only a magic rule can
+produce (the rule `emit`s that char). akldb checks only this structure; a `key` or base that is not on the layout is stored as written.
+
+For readers: every key on the layout whose char equals an entry's `key` is a
+shift key with that entry's role (duplicate chars are allowed, so one entry can
+cover several positions). For a character typed with shift whose base key is
+on hand H (from its finger, thumbs included), use the first entry in `keys`
+order whose `for` is H or absent, and its first key in `keys[]` order carrying
+that char; if no entry applies the character cannot be typed. A shift key's
+char is never text. Capitals are always [shift, lowercase key]; a character
+with no key of its own that is a key's shifted output is [shift, that key];
+unlisted pairs use the reader's defaults; a magic rule that `emit`s an entry's
+`key` char means "shift". A reader that does not know `shift` ignores it.
+PATCH takes `{"format":"spark/1","shift":{...}}` (whole object). There is no
+`has_shift` flag, and `?format=mana2/1` omits the field, as it omits `alts`.
+
 ## Off-layout alt characters and space triggers (API 1.38)
 
 An `alts[].ngram` literal need not be one of the layout's keys: `"\""` (the

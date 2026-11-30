@@ -85,6 +85,8 @@ export interface FormatEdits {
   // pipeline's validate() re-run, same as `setMagic`.
   setAlts?(p: Payload, alts: unknown): EditResult;
   setCombos?(p: Payload, combos: unknown): EditResult;
+  // API 1.44: `shift` arrives as the whole object, validated by the re-run.
+  setShift?(p: Payload, shift: unknown): EditResult;
 }
 
 export interface FormatModule {

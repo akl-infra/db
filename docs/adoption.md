@@ -444,7 +444,8 @@ are registered today:
   (`magic_keys`/`chiral_keys`/`adaptive_swaps`), not flattened rows, plus
   two additive optional fields, `alts` (per-ngram alternate fingerings)
   and `combos` (two-key chords), both absent when empty
-  (design/alts/07-format.md). No board word (decision `26-no-board.md`):
+  (design/alts/07-format.md), and `shift` (one-shot shift keys and pair
+  overrides, API 1.41; docs/decisions/22-spark-spec.md §5c). No board word (decision `26-no-board.md`):
   which board a layout is drawn or analysed on is the reader's own choice,
   never the record's.
 - **`mana2/1`** — an **output-only, derived** shape: a mana2 `.jsonc`
@@ -796,8 +797,8 @@ format_absent` if the layout doesn't have that lineage yet (use
 
 **`PATCH` is either `{name}` (layout scope) or `{format, …edits}` (that
 format's scope) — never both at once**, one event, one or more edits
-applied in the order `fingermap, magic, alts, combos` (`alts`/`combos`
-replace the whole array, same as `magic`, design/alts/07-format.md):
+applied in the order `fingermap, magic, alts, combos, shift` (`alts`/`combos`
+replace the whole array and `shift` the whole object, same as `magic`, design/alts/07-format.md):
 
 ```bash
 curl -sX PATCH …/v1/layouts/01ARZ3ND… -H 'If-Match: "spark:1"' <signed> \
@@ -810,7 +811,7 @@ A `{name}` body writes a `renamed` event (layout scope, `If-Match:
 else naming `format` (including several edits at once) an `updated` event
 with `detail.fields` naming which keys changed. **Any mix of a rename with
 a format edit (`{name, fingermap}`, `{name, magic}`, `{name, alts}`,
-`{name, combos}`, with or without `format`) in one body is `400
+`{name, combos}`, `{name, shift}`, with or without `format`) in one body is `400
 mixed_patch`** — they're different scopes
 with different `If-Match` tokens, so one request can never mean both (a
 `{name, format}` body with no edit key is just a rename, `format` ignored):
@@ -819,7 +820,7 @@ with different `If-Match` tokens, so one request can never mean both (a
 400 { "error": "mixed_patch", "message": "a PATCH may change the layout's name, or one format's payload, never both at once" }
 ```
 
-An edit key (`fingermap`/`magic`/`alts`/`combos`) with no `format` named is
+An edit key (`fingermap`/`magic`/`alts`/`combos`/`shift`) with no `format` named is
 `400 format_required`; a body with neither `name` nor any edit key at all
 is `400 bad_request`.
 
@@ -1191,7 +1192,7 @@ silently drift from what `src/index.ts` actually registers.
 | GET | `/v1/layouts/:ref/rev/:n` | none | — | 200 | `format_required`, `unknown_format`, `format_absent`, `bad_request`, `held`, `not_found` |
 | POST | `/v1/layouts` | user | `{name, format, payload}` | 201 | `bad_request`, `invalid_name`, `format_required`, `unknown_format`, `format_not_writable`, `invalid_payload`, `magic_collision`, `magic_needs_unique_key`, `name_taken`, lane errors |
 | PUT | `/v1/layouts/:ref` | user | `{format, payload}` + `If-Match` (replace) or `If-None-Match: *` (add) | 200 | `if_match_required`, `bad_request`, `format_required`, `unknown_format`, `format_not_writable`, `format_behind`, `format_absent`, `format_exists`, `invalid_payload`, `magic_collision`, `magic_needs_unique_key`, `not_owner`, `not_found`, `stale`, lane errors |
-| PATCH | `/v1/layouts/:ref` | user | `{name}` (layout scope) or `{format, fingermap?, magic?, alts?, combos?}` (that format's scope) + `If-Match` | 200 | `if_match_required`, `bad_request`, `mixed_patch`, `format_required`, `unknown_format`, `format_not_writable`, `format_absent`, `format_behind`, `invalid_name`, `invalid_payload`, `magic_collision`, `magic_needs_unique_key`, `unsupported_for_format`, `not_owner`, `not_found`, `name_taken`, `stale`, lane errors |
+| PATCH | `/v1/layouts/:ref` | user | `{name}` (layout scope) or `{format, fingermap?, magic?, alts?, combos?, shift?}` (that format's scope) + `If-Match` | 200 | `if_match_required`, `bad_request`, `mixed_patch`, `format_required`, `unknown_format`, `format_not_writable`, `format_absent`, `format_behind`, `invalid_name`, `invalid_payload`, `magic_collision`, `magic_needs_unique_key`, `unsupported_for_format`, `not_owner`, `not_found`, `name_taken`, `stale`, lane errors |
 | DELETE | `/v1/layouts/:ref` | user | — + `If-Match: "layout:<n>"` | 200 | `if_match_required`, `bad_request`, `not_owner`, `not_found`, `stale`, lane errors |
 | POST | `/v1/layouts/:ref/restore` | user | `{name?}` (optional) | 200 | `bad_request`, `invalid_name`, `not_owner`, `not_found`, `name_taken`, lane errors |
 | POST | `/v1/layouts/:ref/transfer` | user | `{to}` + `If-Match` | 200 | `if_match_required`, `bad_request`, `not_owner`, `not_found`, lane errors |
