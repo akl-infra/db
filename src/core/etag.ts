@@ -263,7 +263,11 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   informational `dates_corrected` event per changed record (no `layout_rev` bump). `modified_at`,
 //   format `modified_at`, `since=`, `sort=` and `/v1/meta` keep their meaning. Additive; one
 //   nullable column, no backfill.
-export const WIRE_VERSION = 42;
+// 43 (2026-11-30, LDB-F79..LDB-F81): a spark/1 mirrored letter may be named as a CONTEXT (a magic rule's `after`, a magic or
+//   chiral key's `except`, an adaptive swap's trigger); it is still refused as a magic key, a chiral key or a swap member.
+//   `compileMagic` expands a key-keyed context (a chiral row, a swap trigger, an except) to both copies and a repeat after a
+//   copy emits the letter. A refusal removed: additive to the accepted payload language; no stored shape change; no migration.
+export const WIRE_VERSION = 43;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

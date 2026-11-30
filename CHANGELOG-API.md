@@ -28,6 +28,31 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.43 — a mirrored letter as a context
+
+A mirrored letter (one named in `magic.mirrored_keys`, on two positions of `keys`) may now be named as a
+CONTEXT: a magic key rule's `after` (a string, or a character of a skip `after` array), a magic key's
+`except`, a chiral key's `except`, or an adaptive swap's `trigger`. Before 1.43 every one of these was
+refused with `400 magic_needs_unique_key` (a named character on two positions). A mirrored letter is still
+refused as a magic key or a chiral key (`invalid_payload`, 1.41) and as an adaptive swap MEMBER
+(`magic_needs_unique_key`: a swap trades two keys, and the letter is on two). Any other duplicated character
+is refused as before, context or not.
+
+`compileMagic` (and the `?format=mana2/1` rows): a row keyed on the letter is one row, as before (a magic
+key's scaffold, which already covered the letter, e.g. `y* -> yy`; an explicit rule `after: y`). A row
+keyed on the prior KEY is one row per copy: a chiral key's rows after the two stand-ins, an adaptive swap
+triggered by the letter (`S a -> S b`, `S b -> S a` for each stand-in S), and a mirrored key's own `except`
+naming a mirrored letter (one or two characters). A chiral repeat after a copy emits the letter (`S # -> S y`;
+it emitted the stand-in before, so a chiral repeat never typed a mirrored letter). A chiral `except` naming
+the letter drops both copies' rows. The mana2/1 projection stays lossy as in 1.41: one copy of the letter is
+a real key there and the stand-in rows name characters no key carries, so a key-keyed row of the other copy
+is inert in that projection.
+
+A refusal removed and a compile fix for a shape no stored record had (no mirrored layout was stored before
+this change): additive. No stored shape change, no migration. Clients that compile magic themselves should
+expand key-keyed contexts the same way (aklgg's `magicRulesFlatCompile` and its Rust engine do, over the
+shared table `tests/formats/fixtures/mirrored-context-cases.json`).
+
 ## 1.42 — `author_modified_at` and the dates correction
 
 Every layout record gains `author_modified_at`: an ISO timestamp, or `null`.

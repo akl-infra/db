@@ -166,3 +166,13 @@ compiles differently (LDB-F76, LDB-F77, LDB-F78).
 
 
 `mirrored_keys[].start` (`left` | `right`, absent == left, LDB-F76/F77): the copy that types the letter when the prior has no hand (a word start with no thumb space). The mana2/1 projection of a mirrored layout is lossy (one copy of the letter survives; the rows name the stand-in copies).
+
+A mirrored letter as a CONTEXT (API 1.43, LDB-F79): it may be a magic rule's `after` (string or skip-array
+character), a magic or chiral key's `except` entry, or an adaptive swap's `trigger`; it is still refused as a
+magic key, a chiral key or a swap member. Rows keyed on the letter stay one row (the magic scaffold covers it,
+`y* -> yy`; an explicit `after: y`): a resolver arms a rule off the character the previous key emitted, so it
+fires after either copy. Rows keyed on the prior KEY are one per compiling copy: a chiral key's rows (a repeat
+after a copy emits the letter, `S# -> Sy`; a chiral `except` naming the letter drops both), a swap triggered by
+the letter (`S a -> S emit(b)`, `S b -> S emit(a)` for each stand-in S), and a mirrored key's own `except` naming
+a mirrored letter (either character of a two-character context). The shared table
+`tests/formats/fixtures/mirrored-context-cases.json` (LDB-F80) is the reference for every compile.

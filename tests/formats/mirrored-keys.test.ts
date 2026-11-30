@@ -79,7 +79,7 @@ describe("[LDB-F76] mirrored_keys: schema and validation", () => {
     // each stand-in is a prior key of its own hand (left: same -> x; right: opposite -> repeat); the letter itself is not a prior key
     const rows = rowsOf(p);
     expect(rows[`${SL}t`]).toBe(`${SL}x`);
-    expect(rows[`${SR}t`]).toBe(`${SR}${SR}`);
+    expect(rows[`${SR}t`]).toBe(`${SR}y`); // LDB-F79 (API 1.43): a repeat after a copy emits the letter (it emitted the stand-in before)
     expect(Object.keys(rows)).not.toContain("yt");
     // a genuinely ambiguous OTHER letter still trips it
     const twoA = [...KEYS, { char: "a", row: 2, col: 9, finger: "RP" }];

@@ -401,26 +401,32 @@ function validateChiralHandAmbiguity(p: Payload): ErrBody | null {
 // magic addresses a layout by character, so a named char with more than one
 // physical occurrence is genuinely ambiguous. `400 magic_needs_unique_key`
 // (LDB-F33), naming the char.
-function collectMagicChars(m: MagicIntent): Set<string> {
-  const out = new Set<string>();
+// LDB-F79 (API 1.43): the chars split by HOW they are named. `position`: a magic key, a chiral key, an adaptive swap's members -- each IS a key (a
+// swap trades two). `context`: a magic rule's `after` (a string, or each char of a skip array), a magic or chiral key's `except`, an adaptive swap's
+// trigger -- the character typed before. A mirrored key of the payload (its two positions are its two copies) may be named as a context, never by
+// position (the compile expands a context naming it to both copies, magic.ts).
+function collectMagicChars(m: MagicIntent): { all: Set<string>; position: Set<string> } {
+  const all = new Set<string>(); // every named char, in the order this check has always reported them
+  const position = new Set<string>();
+  const pos = (c: string): void => { all.add(c); position.add(c); };
   for (const mk of m.magic_keys ?? []) {
-    if (typeof mk.key === "string") out.add(mk.key);
+    if (typeof mk.key === "string") pos(mk.key);
     for (const r of mk.rules ?? []) {
-      if (typeof r.after === "string") out.add(r.after);
+      if (typeof r.after === "string") all.add(r.after);
       // a skip rule's context (design/alts/43-skip-magic-wire.md): each character it names, never the null
-      else if (Array.isArray(r.after)) for (const c of r.after) if (typeof c === "string") out.add(c);
+      else if (Array.isArray(r.after)) for (const c of r.after) if (typeof c === "string") all.add(c);
     }
-    for (const c of mk.except ?? []) if (typeof c === "string") out.add(c);
+    for (const c of mk.except ?? []) if (typeof c === "string") all.add(c);
   }
   for (const ck of m.chiral_keys ?? []) {
-    if (typeof ck.key === "string") out.add(ck.key);
-    for (const c of ck.except ?? []) if (typeof c === "string") out.add(c);
+    if (typeof ck.key === "string") pos(ck.key);
+    for (const c of ck.except ?? []) if (typeof c === "string") all.add(c);
   }
   for (const sw of m.adaptive_swaps ?? []) {
-    if (typeof sw.trigger === "string") out.add(sw.trigger);
-    for (const c of sw.swap ?? []) if (typeof c === "string") out.add(c);
+    if (typeof sw.trigger === "string") all.add(sw.trigger);
+    for (const c of sw.swap ?? []) if (typeof c === "string") pos(c);
   }
-  return out;
+  return { all, position };
 }
 
 // LDB-F76 (API 1.41): the checks a mirrored key owes the compile, and nothing more (akldb stores more, refuses less). Its `key` is one code point on
@@ -457,7 +463,10 @@ function validateMagicKeysUnique(p: Payload): ErrBody | null {
     if (k.char === undefined) continue;
     counts.set(k.char, (counts.get(k.char) ?? 0) + 1);
   }
-  for (const ch of collectMagicChars(p.magic)) {
+  const { all, position } = collectMagicChars(p.magic);
+  const mirrored = new Set((p.magic.mirrored_keys ?? []).map((mk) => mk.key));
+  for (const ch of all) {
+    if (mirrored.has(ch) && !position.has(ch)) continue; // LDB-F79: a mirrored letter named only as a context stands for its two copies, not ambiguous
     if ((counts.get(ch) ?? 0) > 1) {
       return {
         error: "magic_needs_unique_key",

@@ -40,6 +40,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
       "magic except": has((p) => magicKeys(p).some((k) => k.except)),
       "chiral": has((p) => p.magic?.chiral_keys?.length),
       "mirrored key (1.41)": has((p) => p.magic?.mirrored_keys?.some((k: any) => k.except?.length && p.keys.filter((x: any) => x.char === k.key).length === 2)),
+      "mirrored letter as a context (1.43)": has((p) => { const m = new Set((p.magic?.mirrored_keys ?? []).map((k: any) => k.key)); return magicKeys(p).some((k) => k.rules?.some((r: any) => m.has(r.after))) && (p.magic?.adaptive_swaps ?? []).some((s: any) => m.has(s.trigger)) && (p.magic?.chiral_keys ?? []).some((c: any) => c.except?.some((e: string) => m.has(e))); }),
       "chiral skip": has((p) => p.magic?.chiral_keys?.some((k: any) => k.skip === true)),
       "chiral null side": has((p) => p.magic?.chiral_keys?.some((k: any) => k.opposite === null)),
       "adaptive swap": has((p) => p.magic?.adaptive_swaps?.length),
