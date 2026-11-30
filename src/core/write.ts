@@ -454,9 +454,11 @@ export interface PatchBody {
   // uses (validated as a whole by the pipeline's validate() re-run).
   alts?: unknown;
   combos?: unknown;
+  // API 1.44: the whole `shift` object, same convention as `magic`.
+  shift?: unknown;
 }
 
-const FORMAT_EDIT_FIELDS = ["fingermap", "magic", "alts", "combos"] as const;
+const FORMAT_EDIT_FIELDS = ["fingermap", "magic", "alts", "combos", "shift"] as const;
 type FormatEditField = (typeof FORMAT_EDIT_FIELDS)[number];
 
 function isEditError(r: EditResult): r is { error: ErrBody } {
@@ -521,7 +523,7 @@ export async function patchFormat(
   actor: Actor,
   ref: string,
   format: string,
-  edits: { fingermap?: Record<string, string>; magic?: unknown; alts?: unknown; combos?: unknown },
+  edits: { fingermap?: Record<string, string>; magic?: unknown; alts?: unknown; combos?: unknown; shift?: unknown },
   ifMatchHeader: IfMatch,
   version: string | null,
 ): Promise<WriteOutcome> {
@@ -570,6 +572,7 @@ export async function patchFormat(
     if (edits.magic !== undefined) payload = runEdit(existing.format, "magic", module.edits?.setMagic, payload, edits.magic);
     if (edits.alts !== undefined) payload = runEdit(existing.format, "alts", module.edits?.setAlts, payload, edits.alts);
     if (edits.combos !== undefined) payload = runEdit(existing.format, "combos", module.edits?.setCombos, payload, edits.combos);
+    if (edits.shift !== undefined) payload = runEdit(existing.format, "shift", module.edits?.setShift, payload, edits.shift);
 
     const { hasMagic, hasAlts, hasCombos } = validatePayload(existing.format, payload);
     const kind = fields.length === 1 && fields[0] === "fingermap" ? "fingermap" : "updated";
@@ -825,11 +828,11 @@ export async function transferLayout(env: Bindings, now: Clock, actor: Actor, re
 // latter without `format` is `400 format_required`.
 export function classifyPatch(
   body: PatchBody,
-): { kind: "rename"; name: string } | { kind: "format"; format: string; edits: { fingermap?: Record<string, string>; magic?: unknown; alts?: unknown; combos?: unknown } } {
-  const hasEdits = body.fingermap !== undefined || body.magic !== undefined || body.alts !== undefined || body.combos !== undefined;
+): { kind: "rename"; name: string } | { kind: "format"; format: string; edits: { fingermap?: Record<string, string>; magic?: unknown; alts?: unknown; combos?: unknown; shift?: unknown } } {
+  const hasEdits = body.fingermap !== undefined || body.magic !== undefined || body.alts !== undefined || body.combos !== undefined || body.shift !== undefined;
   if (body.name !== undefined && hasEdits) throw mixedPatch();
   if (body.name !== undefined) return { kind: "rename", name: body.name };
   if (!hasEdits) throw badRequest("PATCH body must set 'name' or a format edit", "/");
   if (body.format === undefined) throw formatRequired();
-  return { kind: "format", format: body.format, edits: { fingermap: body.fingermap, magic: body.magic, alts: body.alts, combos: body.combos } };
+  return { kind: "format", format: body.format, edits: { fingermap: body.fingermap, magic: body.magic, alts: body.alts, combos: body.combos, shift: body.shift } };
 }

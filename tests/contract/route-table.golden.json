@@ -5597,6 +5597,165 @@
                   "type": "string"
                 }
               }
+            },
+            "shift": {
+              "type": "object",
+              "fields": {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "properties": {
+                  "type": "object",
+                  "fields": {
+                    "keys": {
+                      "type": "object",
+                      "fields": {
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "$ref": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "minItems": {
+                          "type": "number"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "pairs": {
+                      "type": "object",
+                      "fields": {
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "$ref": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": {
+                  "type": "array",
+                  "item": {
+                    "type": "string"
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            },
+            "shiftKey": {
+              "type": "object",
+              "fields": {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "properties": {
+                  "type": "object",
+                  "fields": {
+                    "for": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "enum": {
+                          "type": "array",
+                          "item": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "key": {
+                      "type": "object",
+                      "fields": {
+                        "minLength": {
+                          "type": "number"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": {
+                  "type": "array",
+                  "item": {
+                    "type": "string"
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            },
+            "shiftPair": {
+              "type": "object",
+              "fields": {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "properties": {
+                  "type": "object",
+                  "fields": {
+                    "base": {
+                      "type": "object",
+                      "fields": {
+                        "minLength": {
+                          "type": "number"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "shifted": {
+                      "type": "object",
+                      "fields": {
+                        "oneOf": {
+                          "type": "array",
+                          "item": {
+                            "type": "object",
+                            "fields": {
+                              "minLength": {
+                                "type": "number"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": {
+                  "type": "array",
+                  "item": {
+                    "type": "string"
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
@@ -5664,6 +5823,14 @@
               }
             },
             "magic": {
+              "type": "object",
+              "fields": {
+                "$ref": {
+                  "type": "string"
+                }
+              }
+            },
+            "shift": {
               "type": "object",
               "fields": {
                 "$ref": {

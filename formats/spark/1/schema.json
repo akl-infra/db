@@ -19,7 +19,8 @@
     "combos": {
       "type": "array",
       "items": { "$ref": "#/$defs/combo" }
-    }
+    },
+    "shift": { "$ref": "#/$defs/shift" }
   },
   "$defs": {
     "key": {
@@ -183,6 +184,41 @@
           "maxItems": 3,
           "items": { "oneOf": [{ "enum": ["LP", "LR", "LM", "LI", "RI", "RM", "RR", "RP", "LT", "RT"] }, { "type": "null" }] }
         }
+      }
+    },
+    "shift": {
+      "description": "one-shot shift (API 1.44, docs/decisions/22-spark-spec.md section 5c): which of the layout's key chars are shift keys (an ordinary key on the board, pressed before the key it shifts), which hand each one shifts, and optional overrides of the reader's default shift pairs. Shape only: `key` being exactly one code point, distinct `key`s, and no two `pairs` sharing a `base` are not expressible here (no maxLength, same reason alt.ngram has none) and live in index.ts's validateShift. Nothing is checked against the layout's own keys. There is no upper bound on `keys` beyond the (absent) general array limit every other array here shares.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keys"],
+      "properties": {
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/shiftKey" }
+        },
+        "pairs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/shiftPair" }
+        }
+      }
+    },
+    "shiftKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "for": { "enum": ["left", "right"], "description": "the hand of the keys this shift key shifts (not where the shift key sits); absent means both hands." }
+      }
+    },
+    "shiftPair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "shifted"],
+      "properties": {
+        "base": { "type": "string", "minLength": 1 },
+        "shifted": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
       }
     },
     "combo": {

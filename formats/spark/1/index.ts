@@ -102,6 +102,24 @@ export interface Combo {
   output: string;
 }
 
+// API 1.44: one-shot shift. `keys` lists the layout's shift keys by char, in
+// priority order; `for` is the hand of the keys that entry shifts (absent =
+// both). Every board key carrying an entry's char is a shift key. `pairs`
+// overrides the reader's default base -> shifted pairs (`shifted: null` =
+// nothing when shifted). Stored as written.
+export interface ShiftKey {
+  key: string;
+  for?: "left" | "right";
+}
+export interface ShiftPair {
+  base: string;
+  shifted: string | null;
+}
+export interface Shift {
+  keys: ShiftKey[];
+  pairs?: ShiftPair[];
+}
+
 // keys: one entry per PHYSICAL position -- `char` absent means a free
 // position (the old separate `free` array is gone, folded in here). The
 // same `char` may repeat across several entries (duplicate letters, e.g. a
@@ -117,6 +135,7 @@ export interface Payload {
   magic?: MagicIntent;
   alts?: Alt[];
   combos?: Combo[];
+  shift?: Shift;
 }
 
 // inputs/output are a string, or an array with null for a skip row's
@@ -601,6 +620,36 @@ function validateCombos(combos: Combo[] | undefined, keys: Record<string, Positi
   return null;
 }
 
+// API 1.44: `shift` -- every `keys[].key` and every `pairs[].base`/`shifted`
+// (when not null) is exactly one code point, no two `keys` entries share a
+// `key`, no two `pairs` share a `base`. Nothing is checked against the layout
+// (akldb stores more and refuses less, LDB-F71): a `key` or base off the layout
+// and a shifted char that is also a key are stored as written, and a char on
+// several positions is fine (every one is a shift key; no magic-style
+// uniqueness).
+function validateShift(p: Payload): ErrBody | null {
+  const shift = p.shift;
+  if (shift === undefined) return null;
+  const bad = (message: string, path: string): ErrBody => ({ error: "invalid_payload", message, path });
+  const seenKeys = new Set<string>();
+  for (let i = 0; i < shift.keys.length; i++) {
+    const k = shift.keys[i]!.key;
+    if (!isSingleChar(k)) return bad(`shift.keys[].key must be exactly one code point, got ${JSON.stringify(k)}`, `/shift/keys/${i}/key`);
+    if (seenKeys.has(k)) return bad(`duplicate shift.keys[].key ${JSON.stringify(k)}`, `/shift/keys/${i}/key`);
+    seenKeys.add(k);
+  }
+  const seenBases = new Set<string>();
+  const pairs = shift.pairs ?? [];
+  for (let i = 0; i < pairs.length; i++) {
+    const { base, shifted } = pairs[i]!;
+    if (!isSingleChar(base)) return bad(`shift.pairs[].base must be exactly one code point, got ${JSON.stringify(base)}`, `/shift/pairs/${i}/base`);
+    if (shifted !== null && !isSingleChar(shifted)) return bad(`shift.pairs[].shifted must be exactly one code point or null, got ${JSON.stringify(shifted)}`, `/shift/pairs/${i}/shifted`);
+    if (seenBases.has(base)) return bad(`duplicate shift.pairs[].base ${JSON.stringify(base)}`, `/shift/pairs/${i}/base`);
+    seenBases.add(base);
+  }
+  return null;
+}
+
 // validate: schema -> the ported validateRuleSet rules + 01 §2.1's additions
 // (positions, magic referencing real keys, `except` single code
 // points) -> the lower()/collision check (07 §5). Never throws. 21-formats
@@ -661,6 +710,9 @@ export function validate(p: unknown): ValidationResult {
 
   const combosErr = validateCombos(payload.combos, keys);
   if (combosErr) return { ok: false, error: combosErr };
+
+  const shiftErr = validateShift(payload);
+  if (shiftErr) return { ok: false, error: shiftErr };
 
   const rows = computeRows(payload.magic, keys, payload.keys);
   const collision = findCollision(rows);

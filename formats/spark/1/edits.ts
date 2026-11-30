@@ -7,7 +7,7 @@
 // Never mutates `p` -- structured-clones first; the pipeline re-runs
 // validate() on the result afterward, so an edit only needs to apply the
 // change, not duplicate the format's own rules.
-import type { Payload, MagicIntent, Alt, Combo, ErrBody } from "./index.ts";
+import type { Payload, MagicIntent, Alt, Combo, Shift, ErrBody } from "./index.ts";
 
 export type EditResult = Payload | { error: ErrBody };
 
@@ -64,4 +64,14 @@ export function setCombos(p: Payload, combos: unknown): EditResult {
   return out;
 }
 
-export const edits = { setFingermap, setMagic, setAlts, setCombos };
+// API 1.44: `shift` arrives as the whole object, validated as a whole by the
+// pipeline's validate() re-run, like `setMagic`. There is no way to remove it
+// with PATCH (the route schema requires an object, as for `magic`); a PUT
+// without the field does.
+export function setShift(p: Payload, shift: unknown): EditResult {
+  const out: Payload = structuredClone(p);
+  out.shift = structuredClone(shift) as Shift;
+  return out;
+}
+
+export const edits = { setFingermap, setMagic, setAlts, setCombos, setShift };

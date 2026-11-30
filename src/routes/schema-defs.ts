@@ -88,6 +88,8 @@ export const patchSchema = {
     // edits + the pipeline's validate() re-run.
     alts: { type: "array" },
     combos: { type: "array" },
+    // API 1.44: the whole `shift` object, loosely typed like `magic`.
+    shift: { type: "object" },
   },
 } as const;
 

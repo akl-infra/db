@@ -189,8 +189,8 @@ describe("format edits (LDB-E1)", () => {
 // -- board: there is no `setBoard` any more (design/layout-db/26-no-board.md:
 // spark/1 has no board field; the route schema refuses the key first).
 describe("spark/1 has no board edit (LDB-F40)", () => {
-  it("[LDB-F40] [LDB-F46] `edits` exposes exactly setFingermap, setMagic, setAlts and setCombos", () => {
-    expect(Object.keys(spark1.edits!).sort()).toEqual(["setAlts", "setCombos", "setFingermap", "setMagic"]);
+  it("[LDB-F40] [LDB-F46] `edits` exposes exactly setFingermap, setMagic, setAlts, setCombos and setShift", () => {
+    expect(Object.keys(spark1.edits!).sort()).toEqual(["setAlts", "setCombos", "setFingermap", "setMagic", "setShift"]);
   });
 });
 

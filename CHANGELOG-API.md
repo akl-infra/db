@@ -28,6 +28,27 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.44 — `shift`: one-shot shift
+
+`spark/1` gains one additive optional top-level field, `shift`:
+`{"keys": [{"key": "⇧", "for": "right"}, {"key": "⇪", "for": "left"}], "pairs": [{"base": "'", "shifted": "_"}, {"base": ";", "shifted": null}]}`.
+`keys` (required, at least one entry, no upper bound) lists the shift keys in
+priority order; each is `{key, for?}`: `key` exactly one code point (not checked
+against the layout: an entry whose char is on no key declares a shift that
+only a magic rule's `emit` can produce), no two entries sharing a `key`;
+`for` is `"left"` or `"right"`, the hand of the keys it shifts, absent meaning
+both. Every key whose char equals an entry's `key` is a shift key, so a char
+on several positions is fine. `pairs` (optional) overrides the reader's default
+(US) shift pairs; `base` is one code point, `shifted` one code point or `null`,
+and no two entries share a `base`. A `key` or base that is not on the layout, or a
+shifted character that is also a key, is stored as written. `PATCH
+/v1/layouts/{ref}` gains the edit verb `shift` (the whole object, like
+`magic`). `?format=mana2/1` reads still export the layout and omit `shift`, as
+they omit `alts`. There is no `has_shift` flag, list filter or migration, and
+readers that do not know the field ignore it. `GET
+/v1/formats/spark/1/schema.json` gains the `shift`, `shiftKey` and `shiftPair`
+`$defs`. No existing field, route or stored payload changes meaning.
+
 ## 1.43 — a mirrored letter as a context
 
 **What changes for clients:** (1) a payload naming a mirrored letter as a context now VALIDATES (it was

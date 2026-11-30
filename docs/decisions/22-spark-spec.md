@@ -431,6 +431,50 @@ themselves be layout keys -- nothing checks them against `keys` at all.
 
 *Schema: `db/formats/spark/1/schema.json`'s `combo` `$def` (no `maxLength` on `output`, same reasoning as `alts[].ngram`). Semantics: `db/formats/spark/1/index.ts`'s `validateCombos`. LDB-F44.*
 
+## 5c. Shift
+
+API 1.44 (LDB-F82): `shift` is an optional top-level object,
+`{"keys": [{"key": "⇧", "for": "right"}, {"key": "⇪", "for": "left"}], "pairs": [{"base": "'", "shifted": "_"}]}`,
+declaring one-shot shift for analyzers: a shift key is an ordinary key on
+the board, pressed before the key it shifts.
+
+- `keys` (required, at least 1 entry, no upper bound -- no array here has
+  one) lists shift keys in priority order. Each entry is `{key, for?}`
+  (nothing else is allowed on it). `key` is exactly ONE code point; no two entries share a
+  `key`. It is not checked against the layout's keys (amended-style
+  permissiveness, as for off-layout alt literals, §5a; a reader with no
+  position for it ignores the entry). An entry whose char is on no key
+  declares a shift that only rules can produce: a layout may have no
+  physical shift key and get shift solely from a magic rule that `emit`s the
+  char. `for` is `"left"` or `"right"`, the hand of the keys this shift
+  key shifts (not where the shift key sits); absent means both hands.
+- `pairs` (optional) overrides the reader's default (US) shift pairs.
+  `base` is one code point; `shifted` is one code point or `null` (that
+  key gives nothing when shifted). No two entries share a `base`. No other
+  check: a base that is not on the layout or a shifted character that is
+  also a key is stored as written.
+- Duplicate characters (§1: the same char may sit on several positions).
+  Magic requires a named char to be unique; shift does not: every key on
+  the layout whose char equals an entry's `key` is a shift key with that
+  entry's role, so one entry may cover several positions (a left and a
+  right `⇧`). "The first entry for a char is its primary" does not apply to
+  a listed shift char; all its entries are live.
+
+What a reader does with it (documentation, never validated): for a
+character typed with shift whose base key is on hand H (from the base
+key's finger, thumbs LT/RT included), use the first entry of `shift.keys`
+whose `for` is H or absent, and for that entry the first key in `keys`
+order carrying its char. If no entry applies, the character cannot be typed
+on this layout. A shift key's char is never text. A character with no key of
+its own that is the shifted output of a key is typed as [shift, that key];
+capitals are always [shift, lowercase key]; keys without a `pairs` entry
+use the reader's default pairs. A magic rule that `emit`s any entry's `key`
+char means "shift". Readers that do not know `shift` ignore it. `PATCH`
+replaces the whole object (`setShift`); there is no `has_shift` flag.
+`?format=mana2/1` omits it, as it omits `alts`.
+
+*Schema: `db/formats/spark/1/schema.json`'s `shift`, `shiftKey` and `shiftPair` `$defs` (no `maxLength`, same reasoning as `alts[].ngram`). Semantics: `db/formats/spark/1/index.ts`'s `validateShift`. LDB-F82.*
+
 ## 6. Validation
 
 `validate(p)` never throws; it returns `{ok: true}` or `{ok: false,
@@ -448,19 +492,20 @@ error}`. Checks run in this order, each stopping at the first failure:
 | 8 | magic semantics (single-code-point fields, rule shapes -- `after`/`emit` non-empty, no duplicate `after`, no magic/chiral key sharing a character, reserved `rules[].type` words) | `invalid_payload` or `reserved_rule_type` | `/magic/...` |
 | 8a | `alts[]` semantics (§5a) -- ngram is 1-3 items each one code point or `null`, `null` only mid-3-ngram (literals need not be on the layout, LDB-F71), `fingers` one entry per item with `null` exactly at the wildcard (no "must differ" rule), no duplicate ngram (a one-item ngram: no duplicate key/finger pair) | `invalid_payload` | `/alts/<i>/ngram`, `/alts/<i>/fingers` |
 | 8b | `combos[]` semantics (§5b) -- two distinct layout keys, no duplicate pair, output length, no duplicate output | `invalid_payload` | `/combos/...` |
+| 8c | `shift` semantics (§5c) -- `keys[].key` and `pairs[].base`/`shifted` each one code point (`shifted` may be `null`), distinct `key`s, no two `pairs` with the same `base` | `invalid_payload` | `/shift/keys/<i>/key`, `/shift/pairs/<i>/base`, `/shift/pairs/<i>/shifted` |
 | 9 | the lowering has no collision (5.3) | `magic_collision` | the later side's `/magic/...` pointer |
 
 *`db/formats/spark/1/index.ts:321-378` (`validate`), in this exact order. Checks 6-9 read `payload.magic` only when present; 8a/8b read `payload.alts`/`payload.combos` only when present (design/alts/07-format.md, LDB-F44, added 2026-09-30 -- this table's numbering keeps checks 1-9's own numbers for the pre-existing rows rather than renumbering the whole sequence).*
 
 Check 1's reported error is the MOST SPECIFIC ajv error for the violation, never just the first one ajv happens to produce (LDB-F35).
 
-PATCH edits (`setFingermap`, `setMagic`, `setAlts`, `setCombos`,
+PATCH edits (`setFingermap`, `setMagic`, `setAlts`, `setCombos`, `setShift`,
 `db/formats/spark/1/edits.ts`) apply their own change and then rely on the
 pipeline re-running `validate()` on the result; they duplicate none of the
 above. `setFingermap` additionally refuses a named character that is not
 on the layout, or that has more than one entry (it cannot tell which one a
 bare `char -> finger` map means). `setAlts`/`setCombos` replace the whole
-array with the PATCH body's own value, same as `setMagic` (LDB-F46).
+array with the PATCH body's own value, same as `setMagic` (LDB-F46); `setShift` replaces the whole object (LDB-F82).
 
 *`db/formats/spark/1/edits.ts:28-41`; error `invalid_payload`, path `/keys` (LEDGER.md row S1).*
 
@@ -508,7 +553,7 @@ mana2's own `combos[].{inputs: [a + b], output}` (the two keys
 CONCATENATED into one two-rune string, a ONE-element array), never
 `{inputs: [a, b]}` (which would mean two unrelated single-key chords),
 emitted only when non-empty (a combo-free fixture's golden stays
-byte-identical); `alts` is simply never read by `fromSpark` at all, so a
+byte-identical); `alts` and `shift` are simply never read by `fromSpark` at all, so a
 layout's alternate fingerings never reach a `?format=mana2/1` reader. This
 keeps `fromSpark` total and never-held (LDB-F17 unaffected): a two-key
 combo always lowers, and dropping `alts` silently is the same posture the
