@@ -2,7 +2,7 @@ import type { Component } from "solid-js";
 import { For, Show, createMemo } from "solid-js";
 import { copy } from "../copy.ts";
 import { getAuthor, listLayouts } from "../api.ts";
-import { byListModifiedDesc, listModifiedDate } from "../lib/modified.ts";
+import { listModifiedDate } from "../lib/modified.ts";
 import { onLinkClick } from "../router.ts";
 import { createAsync } from "../lib/asyncData.ts";
 
