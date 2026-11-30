@@ -146,6 +146,7 @@ const ENDPOINT_PURPOSES = {
   "POST /v1/admin/diff/tick": "Run one upstream-diff tick immediately.",
   "POST /v1/admin/nightly/tick": "Run one nightly dump tick immediately.",
   "POST /v1/admin/magic-seed": "Re-seed one record's magic from akl.gg's published rule sets as a system write that keeps the record following upstream (one-time, after a wipe).",
+  "POST /v1/admin/layouts/dates": "Correct records' created_at / modified_at / author_modified_at in batches of up to 50, with per-item compare-and-set; each changed record emits one informational dates_corrected event (dry_run reports without writing).",
   "POST /v1/admin/relabel-magic-thumbs": "Relabel cmini magic keys (@/*) stored below the alpha rows under a non-thumb finger as thumbs, on every record still following upstream (one-time; dry_run reports without writing).",
   "POST /v1/admin/import/unstall": "Lift a stalled cmini import deliberately; the next tick re-evaluates from scratch and re-stalls if upstream is still mass-deleted.",
   "POST /v1/admin/import/restore-deleted": "Bulk-restore layouts tombstoned by the upstream import since a timestamp (bounded, idempotent, dry-run first).",
