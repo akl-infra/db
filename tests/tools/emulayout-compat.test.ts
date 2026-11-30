@@ -27,7 +27,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("[LDB-EM1] [LDB-F78] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
+  it("[LDB-EM1] [LDB-F78] [LDB-F81] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
     const has = (f: (p: any) => boolean) => records.some((r) => f(r.payload));
     const magicKeys = (p: any): any[] => p.magic?.magic_keys ?? [];
     const checks: Record<string, boolean> = {
