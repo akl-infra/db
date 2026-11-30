@@ -30,6 +30,14 @@ the other (`[LDB-V5]`).
 
 ## 1.43 — a mirrored letter as a context
 
+**What changes for clients:** (1) a payload naming a mirrored letter as a context now VALIDATES (it was
+`400 magic_needs_unique_key`); (2) the compiled rows a chiral repeat emits after a copy of a mirrored letter
+change, from the stand-in to the letter (`S# -> Sy`, was `S# -> SS`); (3) a swap triggered by a mirrored letter
+compiles one pair of rows per copy and drops the letter-keyed rows of its members. Every payload that names no
+mirrored letter as a context, and has no chiral repeat after a copy, compiles byte for byte as before: checked
+over the whole live catalog on 2026-11-30 (4542 records, one of them mirrored: 0 differ in `validate()` or
+`compileMagic`).
+
 A mirrored letter (one named in `magic.mirrored_keys`, on two positions of `keys`) may now be named as a
 CONTEXT: a magic key rule's `after` (a string, or a character of a skip `after` array), a magic key's
 `except`, a chiral key's `except`, or an adaptive swap's `trigger`. Before 1.43 every one of these was
@@ -41,8 +49,10 @@ is refused as before, context or not.
 `compileMagic` (and the `?format=mana2/1` rows): a row keyed on the letter is one row, as before (a magic
 key's scaffold, which already covered the letter, e.g. `y* -> yy`; an explicit rule `after: y`). A row
 keyed on the prior KEY is one row per copy: a chiral key's rows after the two stand-ins, an adaptive swap
-triggered by the letter (`S a -> S b`, `S b -> S a` for each stand-in S), and a mirrored key's own `except`
-naming a mirrored letter (one or two characters). A chiral repeat after a copy emits the letter (`S # -> S y`;
+triggered by the letter (`S a -> S b`, `S b -> S a` for each stand-in S; the letter-keyed rows `y a` / `y b` of
+its members, a scaffold row or a rule after the letter on a member, are dropped: on a plain key the swap row
+replaces them, and left in, a resolver arming rules off the emitted letter would fire them after a copy as well),
+and a mirrored key's own `except` naming a mirrored letter (one or two characters). A chiral repeat after a copy emits the letter (`S # -> S y`;
 it emitted the stand-in before, so a chiral repeat never typed a mirrored letter). A chiral `except` naming
 the letter drops both copies' rows. The mana2/1 projection stays lossy as in 1.41: one copy of the letter is
 a real key there and the stand-in rows name characters no key carries, so a key-keyed row of the other copy

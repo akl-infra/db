@@ -173,6 +173,7 @@ magic key, a chiral key or a swap member. Rows keyed on the letter stay one row 
 `y* -> yy`; an explicit `after: y`): a resolver arms a rule off the character the previous key emitted, so it
 fires after either copy. Rows keyed on the prior KEY are one per compiling copy: a chiral key's rows (a repeat
 after a copy emits the letter, `S# -> Sy`; a chiral `except` naming the letter drops both), a swap triggered by
-the letter (`S a -> S emit(b)`, `S b -> S emit(a)` for each stand-in S), and a mirrored key's own `except` naming
+the letter (`S a -> S emit(b)`, `S b -> S emit(a)` for each stand-in S; the letter-keyed rows of its members go, as the swap
+row replaces them on a plain key), and a mirrored key's own `except` naming
 a mirrored letter (either character of a two-character context). The shared table
 `tests/formats/fixtures/mirrored-context-cases.json` (LDB-F80) is the reference for every compile.
