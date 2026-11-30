@@ -30,13 +30,15 @@ the other (`[LDB-V5]`).
 
 ## 1.41 — `magic.mirrored_keys` (mirrored keys)
 
-A spark/1 `magic` may carry `mirrored_keys`: an array of `{key, prefer, except?}`.
+A spark/1 `magic` may carry `mirrored_keys`: an array of `{key, prefer, except?, start?}`.
 `key` is one code point, the mirrored letter, which sits on exactly TWO positions
 of the payload's `keys` (a repeated char, as spark/1 already allows). `prefer` is
 `"opposite"` or `"same"`: which copy of the letter types after a key (the
 opposite-hand copy / the same-hand copy). `except` (absent reads as `[]`) lists
 contexts of exactly 1 or 2 code points typed just before the key (a space is
-legal), after which the preference is turned around. `chiral_keys` is unchanged.
+legal), after which the preference is turned around. `start` (`"left"` or `"right"`,
+absent reads as `"left"`) is the copy that types the letter after a prior with no
+hand, such as a word start when the space is on no key. `chiral_keys` is unchanged.
 
 Refused (`400 invalid_payload`, path `/magic/mirrored_keys/<i>/key`): a `key`
 that is not on exactly two positions of `keys` (0, 1 or 3+), one that is also a
