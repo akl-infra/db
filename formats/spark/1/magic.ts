@@ -342,6 +342,14 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   const mirrorLetters = new Set(mirrors.map((p) => p.letter));
   const chiralHand = (ch: string): "L" | "R" | null => standHand.get(ch) ?? (mirrorLetters.has(ch) ? null : handOf(keys, ch));
   const priorChars = (): string[] => [...layoutChars(keys, mirrorLetters), ...standHand.keys()];
+  // LDB-F79 (API 1.43, saltorbit 2026-11-30: a mirrored letter "can be a context key for magic, chiral, adaptive swap"): a COMPILING mirrored letter is a
+  // context like any letter. A row keyed on the letter (the magic scaffold, an explicit rule after it) is one row, as before: the resolvers arm a rule off
+  // the character the previous key emitted, so it fires after either copy. A row keyed on the prior KEY (a chiral row, a swap trigger, an except context)
+  // is one row per copy, and a repeat after a copy emits the letter (never the stand-in).
+  const letterOfStand = new Map<string, string>();
+  const copiesOf = new Map<string, string[]>();
+  for (const p of mirrors) if (p.on) { letterOfStand.set(p.left, p.letter); letterOfStand.set(p.right, p.letter); copiesOf.set(p.letter, [p.left, p.right]); }
+  const ctxKeys = (c: string): string[] => copiesOf.get(c) ?? [c];
   const magicKeys = m.magic_keys ?? [];
   const chiralKeys = m.chiral_keys ?? [];
   const swaps = m.adaptive_swaps ?? [];
@@ -447,7 +455,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
   // has none; a magic key's own char is a perfectly good chiral scaffold
   // char (only a key's OWN except list, or lacking a hand, excludes it).
   chiralKeys.forEach((ck, i) => {
-    const exceptSet = new Set(ck.except ?? []);
+    const exceptSet = new Set((ck.except ?? []).flatMap(ctxKeys)); // LDB-F79: an except naming a mirrored letter stands for its copies
     const kh = handOf(keys, ck.key);
     for (const c of priorChars()) {
       if (exceptSet.has(c)) continue;
@@ -455,7 +463,7 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
       if (h === null || kh === null) continue; // no hand on either side -> this construct produces nothing here (a documented zero-row case, 01 §4.1 in the interop writeup)
       const val = h === kh ? ck.same : ck.opposite;
       if (val == null) continue; // undefined or null: absent, as on akl.gg
-      const emitted = isRepeatTag(val) ? c : val.char;
+      const emitted = isRepeatTag(val) ? (letterOfStand.get(c) ?? c) : val.char; // LDB-F79: a repeat after a copy emits the letter
       if (ck.skip === true) {
         // LDB-F51: by the hand of the character two back, any middle -- [c, null, key] -> [c, null, emitted]
         rows.push({ inputs: [c, null, ck.key], output: [c, null, emitted], type: "chiral", from: `chiral_keys[${i}]` });
@@ -478,8 +486,9 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
     const flip2 = new Map<string, [string, string]>();
     for (const e of mp.flip) {
       const cps = typeof e === "string" ? [...e] : [];
-      if (cps.length === 1) flip1.add(cps[0]!);
-      else if (cps.length === 2) flip2.set(e, [cps[0]!, cps[1]!]);
+      // LDB-F79: a context naming a mirrored letter stands for its copies (either character of two)
+      if (cps.length === 1) for (const x of ctxKeys(cps[0]!)) flip1.add(x);
+      else if (cps.length === 2) for (const x of ctxKeys(cps[0]!)) for (const y of ctxKeys(cps[1]!)) flip2.set(x + y, [x, y]);
     }
     for (const [stand, sh] of [[mp.left, "L"], [mp.right, "R"]] as const) {
       for (const c of priorChars()) {
@@ -504,8 +513,11 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
 
   swaps.forEach((sw, i) => {
     const [a, b] = sw.swap;
-    rows.push({ inputs: sw.trigger + a, output: sw.trigger + emission(m, keys, sw.trigger, b), type: "adaptive", from: `adaptive_swaps[${i}]` });
-    rows.push({ inputs: sw.trigger + b, output: sw.trigger + emission(m, keys, sw.trigger, a), type: "adaptive", from: `adaptive_swaps[${i}]` });
+    // LDB-F79: a trigger is the KEY press before (no resolver arms a swap half off the emitted text): one pair of rows per copy of a mirrored trigger
+    for (const t of ctxKeys(sw.trigger)) {
+      rows.push({ inputs: t + a, output: t + emission(m, keys, sw.trigger, b), type: "adaptive", from: `adaptive_swaps[${i}]` });
+      rows.push({ inputs: t + b, output: t + emission(m, keys, sw.trigger, a), type: "adaptive", from: `adaptive_swaps[${i}]` });
+    }
   });
 
   // LDB-F77: an adaptive swap on the same trigger and key beats a mirrored three-character row (as it beats the ordinary chiral row: the swap's own row
