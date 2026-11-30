@@ -11,6 +11,7 @@ import type { IfMatch, IfNoneMatch } from "../../src/core/ifmatch";
 import { formatsForLayout, readById, type Upstream } from "../../src/core/records";
 import { steppingClock } from "../../src/core/time";
 import { nextUpstream } from "../../src/core/upstream";
+import { correctDates } from "../../src/core/dates";
 import { createLayout, deleteLayout, patchFormat, putFormat, renameLayout, restoreLayout, transferLayout } from "../../src/core/write";
 import { ulid } from "ulidx";
 
@@ -25,6 +26,7 @@ const ADD: IfNoneMatch = { kind: "any" };
 const NO_INM: IfNoneMatch = { kind: "absent" };
 const SPARK = { keys: [{ char: "a", row: 0, col: 0, finger: "LP" as const }] };
 
+const ADMIN_ACTOR: Actor = { user_id: "184412255822020608", name: "admin", via: "discord", admin: true, banned: false, source_client: "discord-app:test" };
 const actorFor = (userId: string): Actor => ({ user_id: userId, name: `user-${userId}`, via: "discord", admin: false, banned: false, source_client: "discord-app:test" });
 
 interface Slot {
@@ -52,6 +54,8 @@ export interface Scenario {
   clock: () => string;
   /** n random ops through the real write path. */
   run(n: number): Promise<void>;
+  /** An admin dates correction (`dates_corrected`, layout scope) of one live layout, through the real code path. */
+  correctDates(): Promise<void>;
   /** A state-table change with its event: a ban row, an author row, nothing the feed could rebuild. */
   stateChange(tag: string): Promise<void>;
   slots: Slot[];
@@ -85,6 +89,15 @@ export async function scenario(seed: number, startIso = "2026-11-02T00:00:00.000
     };
     const r = await commitWrite(store, clock, input);
     slots.push({ id: r.layout.id, owner: OWNER_A, deleted: false, hasT: false, following: true, likedBy: new Set() });
+  }
+
+  const secs = (ms: number): string => new Date(ms).toISOString().slice(0, 19) + "Z";
+  // moves a layout's created_at a day back, its modified_at to an earlier whole second, and sets or clears author_modified_at
+  async function dates(s: Slot): Promise<void> {
+    const cur = (await readById(store, s.id))!;
+    const created = secs(Date.parse(cur.created_at) - 86_400_000);
+    const set = { created_at: created, modified_at: secs(Date.parse(cur.created_at)), author_modified_at: rand() < 0.3 ? null : created };
+    await correctDates(store, clock, ADMIN_ACTOR, [{ id: s.id, set }], false);
   }
 
   async function one(): Promise<void> {
@@ -142,6 +155,8 @@ export async function scenario(seed: number, startIso = "2026-11-02T00:00:00.000
       const input: CommitInput = which < 0.3 ? { ...base, layout: layoutPart } : which < 0.6 ? { ...base, format: formatPart } : which < 0.85 ? { ...base, layout: layoutPart, format: formatPart } : { ...base, layout: { kind: "upstream_deleted", name: current.name, owner: current.owner, created_at: current.created_at, deleted: true } };
       const out = await commitWrite(store, clock, input);
       if (out.layout.deleted) s.deleted = true;
+    } else if (roll >= 0.95 && roll < 0.98) {
+      await dates(s);
     } else {
       await renameLayout(bindings, clock, actorFor(s.owner), s.id, `n-${unique()}`, STAR, null);
     }
@@ -153,6 +168,10 @@ export async function scenario(seed: number, startIso = "2026-11-02T00:00:00.000
     kindsSeen,
     async run(n) {
       for (let i = 0; i < n; i++) await one();
+    },
+    async correctDates() {
+      const live = slots.filter((s) => !s.deleted);
+      if (live.length > 0) await dates(live[Math.floor(rand() * live.length)]!);
     },
     async stateChange(tag) {
       const at = clock();

@@ -2562,6 +2562,206 @@
     }
   },
   {
+    "id": "admin-layout-dates/200",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 200,
+    "shape": null
+  },
+  {
+    "id": "admin-layout-dates/401-bad_signature",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-client_revoked",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-replay",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-stale_timestamp",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-token_invalid",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-unauthorized",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/401-unknown_client",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/403-not_admin",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 403,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/429",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 429,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retry_after": {
+          "type": "number"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "window_seconds": {
+          "type": "number"
+        }
+      }
+    }
+  },
+  {
+    "id": "admin-layout-dates/503-identity_unavailable",
+    "method": "POST",
+    "route": "/v1/admin/layouts/dates",
+    "auth": "admin",
+    "status": 503,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
     "id": "admin-link-queue/approve-401-unauthorized",
     "method": "POST",
     "route": "/v1/admin/link-queue/:id/approve",
@@ -6064,6 +6264,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "null"
+        },
         "created_at": {
           "type": "string"
         },
@@ -7211,6 +7414,9 @@
           "item": {
             "type": "object",
             "fields": {
+              "author_modified_at": {
+                "type": "null"
+              },
               "created_at": {
                 "type": "string"
               },
@@ -7500,6 +7706,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -7820,6 +8029,9 @@
         "record": {
           "type": "object",
           "fields": {
+            "author_modified_at": {
+              "type": "string"
+            },
             "created_at": {
               "type": "string"
             },
@@ -7957,6 +8169,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -8066,6 +8281,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -8147,6 +8365,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -8578,6 +8799,9 @@
         "record": {
           "type": "object",
           "fields": {
+            "author_modified_at": {
+              "type": "string"
+            },
             "created_at": {
               "type": "string"
             },
@@ -8715,6 +8939,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -9074,6 +9301,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -9454,6 +9684,9 @@
         "record": {
           "type": "object",
           "fields": {
+            "author_modified_at": {
+              "type": "string"
+            },
             "created_at": {
               "type": "string"
             },
@@ -9641,6 +9874,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },
@@ -9991,6 +10227,9 @@
     "shape": {
       "type": "object",
       "fields": {
+        "author_modified_at": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string"
         },

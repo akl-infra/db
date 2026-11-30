@@ -85,6 +85,7 @@ export async function buildInput(records) {
       layout_rev: 1,
       created_at: T0,
       modified_at: T0,
+      author_modified_at: null, // API 1.42: the record gained it; the strict reader must take it
       deleted: false,
       like_count: r.likes.length,
       likes: r.likes,

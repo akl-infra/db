@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/admin/layouts/dates",
+    "bearer": "conformance-admin-token",
+    "body": { "dry_run": true, "items": [{ "id": "01ARZ3NDEKTSV4RRFFQ69ZZZZZ", "created_at": "2024-01-01T00:00:00Z" }] }
+  },
+  "response": {
+    "status": 200,
+    "headers": { "Content-Type": "application/json" }
+  }
+}

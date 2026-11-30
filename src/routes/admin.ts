@@ -10,6 +10,7 @@ import { type AuthDeps, resolveActor } from "../auth/discord";
 import type { Bindings } from "../env";
 import * as admins from "../core/admins";
 import * as clients from "../core/clients";
+import { correctDates, parseDatesBody } from "../core/dates";
 import { badRequest, clientAlreadyRevoked, notAdmin } from "../core/errors";
 import { runNightly } from "../core/nightly";
 import { relabelMagicThumbs } from "../core/relabelMagicThumbs";
@@ -149,6 +150,19 @@ export function adminRoute(authDeps: AuthDeps) {
     const dryRun = c.req.query("dry_run") === "1" || c.req.query("dry_run") === "true" || body.dry_run === true;
     const result = await relabelMagicThumbs(platformOf(c).store, resolveNow(c.env), dryRun);
     return c.json(result);
+  });
+
+  // docs/decisions/32-author-modified-at.md (LDB-AD6..AD14): correct the dates of up to
+  // DATES_BATCH_MAX records, one `dates_corrected` event per record that changes.
+  // `{items: [{id, created_at?, modified_at?, author_modified_at?, expect?}], dry_run?}`;
+  // the answer lists every item's outcome (corrected / no_op / stale / invalid /
+  // not_found / conflict) -- a bad item never fails the others. Idempotent.
+  route.post("/v1/admin/layouts/dates", async (c) => {
+    const actor = c.get("actor");
+    if (!actor.admin) throw notAdmin();
+    const now = resolveNow(c.env);
+    const { items, dryRun } = parseDatesBody(await readJson(c.req), Date.parse(now()));
+    return c.json(await correctDates(platformOf(c).store, now, actor, items, dryRun));
   });
 
   // 10 C1: the client lane's registration routes. `pubkey` never appears in

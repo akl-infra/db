@@ -257,7 +257,13 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 // 41 (2026-11-29, LDB-F76/LDB-F77): spark/1 `magic.mirrored_keys` (mirrored keys, a letter on two positions of `keys`):
 //   optional array of {key, prefer, except?}; `computeRows` compiles the left-hand copy as a chiral key over a stand-in
 //   character. Additive to the accepted payload language; no stored shape change; no migration.
-export const WIRE_VERSION = 41;
+// 42 (2026-11-29, LDB-AD1..AD14): every layout record gains `author_modified_at` (ISO string or
+//   null; null until a person's create/rename/changed-payload write sets it, migrations/0040),
+//   and the new admin route `POST /v1/admin/layouts/dates` corrects a record's dates through one
+//   informational `dates_corrected` event per changed record (no `layout_rev` bump). `modified_at`,
+//   format `modified_at`, `since=`, `sort=` and `/v1/meta` keep their meaning. Additive; one
+//   nullable column, no backfill.
+export const WIRE_VERSION = 42;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

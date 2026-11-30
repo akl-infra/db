@@ -283,11 +283,17 @@ import adminNightlyTick503IdentityUnavailable from "./admin-nightly/tick-503-ide
 // `admin-magic-seed`'s own sweep (below) has no real-write `200` case at
 // all.
 import adminRelabelMagicThumbs200 from "./admin-relabel-magic-thumbs/200.json" with { type: "json" };
+import adminLayoutDates200 from "./admin-layout-dates/200.json" with { type: "json" };
 import adminRelabelMagicThumbs401TokenInvalid from "./admin-relabel-magic-thumbs/401-token_invalid.json" with { type: "json" };
+import adminLayoutDates401TokenInvalid from "./admin-layout-dates/401-token_invalid.json" with { type: "json" };
 import adminRelabelMagicThumbs401Unauthorized from "./admin-relabel-magic-thumbs/401-unauthorized.json" with { type: "json" };
+import adminLayoutDates401Unauthorized from "./admin-layout-dates/401-unauthorized.json" with { type: "json" };
 import adminRelabelMagicThumbs403NotAdmin from "./admin-relabel-magic-thumbs/403-not_admin.json" with { type: "json" };
+import adminLayoutDates403NotAdmin from "./admin-layout-dates/403-not_admin.json" with { type: "json" };
 import adminRelabelMagicThumbs429 from "./admin-relabel-magic-thumbs/429.json" with { type: "json" };
+import adminLayoutDates429 from "./admin-layout-dates/429.json" with { type: "json" };
 import adminRelabelMagicThumbs503IdentityUnavailable from "./admin-relabel-magic-thumbs/503-identity_unavailable.json" with { type: "json" };
+import adminLayoutDates503IdentityUnavailable from "./admin-layout-dates/503-identity_unavailable.json" with { type: "json" };
 
 // LDB-A4 follow-up: the client lane's own five 401 codes (bad_signature,
 // unknown_client, client_revoked, stale_timestamp, replay), swept over
@@ -365,10 +371,15 @@ import clAdminNightlyTickReplay from "./admin-nightly/tick-401-replay.json" with
 // manifest with no CLIENT_LANE_CASES block yet, so a new route since then
 // is added by hand, matching the generator's exact fixture shape.
 import clAdminRelabelMagicThumbsBadSignature from "./admin-relabel-magic-thumbs/401-bad_signature.json" with { type: "json" };
+import clAdminLayoutDatesBadSignature from "./admin-layout-dates/401-bad_signature.json" with { type: "json" };
 import clAdminRelabelMagicThumbsUnknownClient from "./admin-relabel-magic-thumbs/401-unknown_client.json" with { type: "json" };
+import clAdminLayoutDatesUnknownClient from "./admin-layout-dates/401-unknown_client.json" with { type: "json" };
 import clAdminRelabelMagicThumbsClientRevoked from "./admin-relabel-magic-thumbs/401-client_revoked.json" with { type: "json" };
+import clAdminLayoutDatesClientRevoked from "./admin-layout-dates/401-client_revoked.json" with { type: "json" };
 import clAdminRelabelMagicThumbsStaleTimestamp from "./admin-relabel-magic-thumbs/401-stale_timestamp.json" with { type: "json" };
+import clAdminLayoutDatesStaleTimestamp from "./admin-layout-dates/401-stale_timestamp.json" with { type: "json" };
 import clAdminRelabelMagicThumbsReplay from "./admin-relabel-magic-thumbs/401-replay.json" with { type: "json" };
+import clAdminLayoutDatesReplay from "./admin-layout-dates/401-replay.json" with { type: "json" };
 // LDB-I25/LDB-I26: same client-lane sweep, hand-added alongside the tick
 // routes above (appended, per this file's own header note on re-running
 // the generator: safe only against a manifest with no CLIENT_LANE_CASES
@@ -754,11 +765,17 @@ export const T6_CASES: ConformanceCase[] = [
   kase("admin-nightly/tick-429", "/v1/admin/nightly/tick", adminNightlyTick429, true),
   kase("admin-nightly/tick-200", "/v1/admin/nightly/tick", adminNightlyTick200, true),
   kase("admin-relabel-magic-thumbs/401-unauthorized", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs401Unauthorized, true),
+  kase("admin-layout-dates/401-unauthorized", "/v1/admin/layouts/dates", adminLayoutDates401Unauthorized, true),
   kase("admin-relabel-magic-thumbs/401-token_invalid", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs401TokenInvalid, true),
+  kase("admin-layout-dates/401-token_invalid", "/v1/admin/layouts/dates", adminLayoutDates401TokenInvalid, true),
   kase("admin-relabel-magic-thumbs/503-identity_unavailable", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs503IdentityUnavailable, true),
+  kase("admin-layout-dates/503-identity_unavailable", "/v1/admin/layouts/dates", adminLayoutDates503IdentityUnavailable, true),
   kase("admin-relabel-magic-thumbs/403-not_admin", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs403NotAdmin, true),
+  kase("admin-layout-dates/403-not_admin", "/v1/admin/layouts/dates", adminLayoutDates403NotAdmin, true),
   kase("admin-relabel-magic-thumbs/429", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs429, true),
+  kase("admin-layout-dates/429", "/v1/admin/layouts/dates", adminLayoutDates429, true),
   kase("admin-relabel-magic-thumbs/200", "/v1/admin/relabel-magic-thumbs", adminRelabelMagicThumbs200, true),
+  kase("admin-layout-dates/200", "/v1/admin/layouts/dates", adminLayoutDates200, true),
 ];
 
 // LDB-A4 follow-up: the client lane's own five 401 codes, swept over
@@ -839,10 +856,15 @@ export const CLIENT_LANE_CASES: ConformanceCase[] = [
   kase("admin-nightly/tick-401-stale_timestamp", "/v1/admin/nightly/tick", clAdminNightlyTickStaleTimestamp, true),
   kase("admin-nightly/tick-401-replay", "/v1/admin/nightly/tick", clAdminNightlyTickReplay, true),
   kase("admin-relabel-magic-thumbs/401-bad_signature", "/v1/admin/relabel-magic-thumbs", clAdminRelabelMagicThumbsBadSignature, true),
+  kase("admin-layout-dates/401-bad_signature", "/v1/admin/layouts/dates", clAdminLayoutDatesBadSignature, true),
   kase("admin-relabel-magic-thumbs/401-unknown_client", "/v1/admin/relabel-magic-thumbs", clAdminRelabelMagicThumbsUnknownClient, true),
+  kase("admin-layout-dates/401-unknown_client", "/v1/admin/layouts/dates", clAdminLayoutDatesUnknownClient, true),
   kase("admin-relabel-magic-thumbs/401-client_revoked", "/v1/admin/relabel-magic-thumbs", clAdminRelabelMagicThumbsClientRevoked, true),
+  kase("admin-layout-dates/401-client_revoked", "/v1/admin/layouts/dates", clAdminLayoutDatesClientRevoked, true),
   kase("admin-relabel-magic-thumbs/401-stale_timestamp", "/v1/admin/relabel-magic-thumbs", clAdminRelabelMagicThumbsStaleTimestamp, true),
+  kase("admin-layout-dates/401-stale_timestamp", "/v1/admin/layouts/dates", clAdminLayoutDatesStaleTimestamp, true),
   kase("admin-relabel-magic-thumbs/401-replay", "/v1/admin/relabel-magic-thumbs", clAdminRelabelMagicThumbsReplay, true),
+  kase("admin-layout-dates/401-replay", "/v1/admin/layouts/dates", clAdminLayoutDatesReplay, true),
   kase("admin-clients/get-401-bad_signature", "/v1/admin/clients", clAdminClientsGetBadSignature, true),
   kase("admin-clients/get-401-unknown_client", "/v1/admin/clients", clAdminClientsGetUnknownClient, true),
   kase("admin-clients/get-401-client_revoked", "/v1/admin/clients", clAdminClientsGetClientRevoked, true),

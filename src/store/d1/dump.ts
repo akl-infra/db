@@ -220,6 +220,7 @@ export function restoreSql(dump: Dump): string[] {
         "layout_rev",
         "created_at",
         "modified_at",
+        "author_modified_at",
         "deleted",
         "like_count",
         "like_adjust",
@@ -238,6 +239,8 @@ export function restoreSql(dump: Dump): string[] {
         layout_rev: r.layout_rev,
         created_at: r.created_at,
         modified_at: r.modified_at,
+        // migrations/0040: a dump taken before the column has no key.
+        author_modified_at: r.author_modified_at ?? null,
         deleted: r.deleted,
         like_count: r.like_count,
         // H24 (2026-09-13): `like_adjust` is a dead column (migrations/

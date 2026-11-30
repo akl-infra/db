@@ -39,6 +39,11 @@ export interface LayoutRow {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  // docs/decisions/32-author-modified-at.md: the last PERSON write that
+  // changed the layout itself (create, rename, a changed format payload).
+  // null until one happens after migration 0040; never moved by `system:*`
+  // writes, deletes, restores, transfers, likes, links, comments or WPM.
+  author_modified_at: string | null;
   deleted: boolean;
   // H24 (2026-09-13): `like_count` is ONLY `COUNT(DISTINCT user_id) FROM
   // likes` for this layout -- mods cannot override it (the admin
@@ -93,6 +98,9 @@ export interface LayoutDbRow {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  // migrations/0040: absent from a row read by a statement that predates
+  // the column (older fixtures, a restored old dump) -- read as null.
+  author_modified_at?: string | null;
   deleted: number;
   like_count: number;
   // H24: physically still on the `layouts` table (migrations/0015, a dead
@@ -147,6 +155,7 @@ export function rowToLayout(row: LayoutDbRow): LayoutRow {
     layout_rev: row.layout_rev,
     created_at: row.created_at,
     modified_at: row.modified_at,
+    author_modified_at: row.author_modified_at ?? null,
     deleted: row.deleted !== 0,
     like_count: row.like_count,
     link: row.link,
@@ -310,6 +319,9 @@ export function layoutToWire(l: LayoutRow): Record<string, unknown> {
     layout_rev: l.layout_rev,
     created_at: l.created_at,
     modified_at: l.modified_at,
+    // API 1.42: null until a person's write sets it; clients fall back to
+    // max(record, format modified_at) while it is null.
+    author_modified_at: l.author_modified_at,
     deleted: l.deleted,
     like_count: l.like_count,
     // §4.4 (LDB-MD3): `link` is the approved value only (pending/rejected/

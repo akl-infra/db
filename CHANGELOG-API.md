@@ -28,6 +28,33 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.42 — `author_modified_at` and the dates correction
+
+Every layout record gains `author_modified_at`: an ISO timestamp, or `null`.
+It is the last time a person changed the layout itself: created it, renamed
+it, or saved a format whose payload differs from the one stored (any change to
+keys, fingers, fingermap, board, magic, alts or combos; re-sending an identical
+payload is not a change). It never moves for `system:*` actors (the magic
+seed, the thumb relabel, a bulk revert, an import), nor for a delete, restore,
+transfer, like, link, comment or WPM record. It is `null` until a person's
+write sets it after this change and nothing is backfilled, so a client that
+wants one "updated" date shows `author_modified_at` when it is set and falls
+back to `max(record modified_at, format modified_at)` while it is `null`.
+`modified_at`, a format's `modified_at`, `since=`, `sort=` and `/v1/meta` mean
+what they meant.
+
+New informational event kind `dates_corrected` (`rev` and `format` null, like
+`link_approved`; it does not bump `layout_rev` and has no `layout_revs` row):
+an admin corrected a record's `created_at`, `modified_at` and/or
+`author_modified_at`. Its `before`/`after` are `{scope: "dates", created_at,
+modified_at, author_modified_at}` and its `detail` repeats them; the record's
+`modified_at` may therefore move backwards. A client that does not know the
+kind can ignore it. Layout and format event snapshots gain `author_modified_at`.
+
+New admin route `POST /v1/admin/layouts/dates`
+(`{items: [{id, created_at?, modified_at?, author_modified_at?, expect?}], dry_run?}`,
+at most 50 items) for the correction; see `docs/adoption.md`.
+
 ## 1.41 — `magic.mirrored_keys` (mirrored keys)
 
 A spark/1 `magic` may carry `mirrored_keys`: an array of `{key, prefer, except?, start?}`.

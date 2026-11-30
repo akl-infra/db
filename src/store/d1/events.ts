@@ -8,7 +8,9 @@ import { DESTRUCTIVE_WINDOW_SECONDS, destructiveBudgetKey, type DestructiveBudge
 import { alreadyLiked as alreadyLikedError, nameTaken, notFound, notLiked as notLikedError } from "../../core/errors";
 import {
   RevConflictError,
+  authorModifiedAtAfter,
   formatSnapshot,
+  isAuthorEdit,
   layoutSnapshot,
   publicDetail,
   rowToEvent,
@@ -83,6 +85,11 @@ export function d1EventStore(db: D1Database): EventStore {
       const finalDeleted = input.layout?.deleted ?? input.currentLayout!.deleted;
       const finalModifiedAt = input.layout !== undefined ? input.modified_at : (input.currentLayout?.modified_at ?? input.modified_at);
       const finalLayoutSource: Source | null = input.layout !== undefined ? input.source : (input.currentLayout?.source ?? null);
+      // docs/decisions/32 [LDB-AD2]: one rule (core/events.ts), applied to the
+      // layouts row AND carried on the events so a replay and the shadow
+      // follower land on the same column.
+      const finalAuthorModifiedAt = authorModifiedAtAfter(input);
+      const formatSetsAuthorModifiedAt = input.format !== undefined && input.authorModifiedAtOverride === undefined && isAuthorEdit(input);
 
       const existingFormat = input.format !== undefined ? input.currentFormats.get(input.format.lineage) ?? null : null;
       const finalFormatRev = input.format !== undefined ? (existingFormat?.rev ?? 0) + 1 : 0;
@@ -98,6 +105,7 @@ export function d1EventStore(db: D1Database): EventStore {
         layout_rev: finalLayoutRev,
         created_at: finalCreatedAt,
         modified_at: finalModifiedAt,
+        author_modified_at: finalAuthorModifiedAt,
         deleted: finalDeleted,
         upstream: input.upstream,
         source: finalLayoutSource,
@@ -124,6 +132,7 @@ export function d1EventStore(db: D1Database): EventStore {
               has_combos: input.format.hasCombos ?? false,
               source: input.source,
               ...(formatTouchesUpstream ? { upstream: input.upstream } : {}),
+              ...(formatSetsAuthorModifiedAt ? { author_modified_at: input.modified_at } : {}),
             });
 
       const stmts: D1PreparedStatement[] = [];
@@ -186,11 +195,11 @@ export function d1EventStore(db: D1Database): EventStore {
       stmts.push(
         db
           .prepare(
-            `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+            `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
-           created_at = excluded.created_at, modified_at = excluded.modified_at, deleted = excluded.deleted,
+           created_at = excluded.created_at, modified_at = excluded.modified_at, author_modified_at = excluded.author_modified_at, deleted = excluded.deleted,
            like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = excluded.id),
            upstream_source = excluded.upstream_source, upstream_id = excluded.upstream_id, upstream_state = excluded.upstream_state,
            source_client = excluded.source_client, source_version = excluded.source_version`,
@@ -203,6 +212,7 @@ export function d1EventStore(db: D1Database): EventStore {
             finalLayoutRev,
             finalCreatedAt,
             finalModifiedAt,
+            finalAuthorModifiedAt,
             finalDeleted ? 1 : 0,
             finalLikeCount,
             input.upstream?.source ?? null,
@@ -284,6 +294,7 @@ export function d1EventStore(db: D1Database): EventStore {
         layout_rev: finalLayoutRev,
         created_at: finalCreatedAt,
         modified_at: finalModifiedAt,
+        author_modified_at: finalAuthorModifiedAt,
         deleted: finalDeleted,
         like_count: trueLikeCount,
         link: selfHealed?.link ?? null,
@@ -442,6 +453,32 @@ export function d1EventStore(db: D1Database): EventStore {
       }
 
       return { seq, link: l.link, budgetProbe };
+    },
+
+    async appendDatesCorrection(now, d) {
+      const current = await readLayoutById(db, d.layoutId);
+      if (current === null) throw new Error(`appendDatesCorrection: layoutId '${d.layoutId}' does not exist`);
+      const at = now();
+      // the UPDATE is the compare-and-set: it matches only while the three dates are still `before`; the event insert is
+      // gated on it having changed a row, so a lost race appends nothing
+      const results = await db.batch([
+        db
+          .prepare(
+            `UPDATE layouts SET created_at = ?, modified_at = ?, author_modified_at = ?
+             WHERE id = ? AND created_at = ? AND modified_at = ? AND author_modified_at IS ?`,
+          )
+          .bind(d.after.created_at, d.after.modified_at, d.after.author_modified_at, d.layoutId, d.before.created_at, d.before.modified_at, d.before.author_modified_at),
+        db
+          .prepare(
+            `INSERT INTO events (at, kind, layout_id, name, owner, format, rev, actor, via, admin, detail_json, before_json, after_json, source_client, source_version)
+             SELECT ?, 'dates_corrected', ?, ?, ?, NULL, NULL, ?, ?, 1, ?, ?, ?, ?, ? WHERE changes() = 1`,
+          )
+          .bind(at, d.layoutId, current.name, current.owner, d.actor, d.via, d.detail === undefined ? null : canonical(d.detail), canonical(d.before), canonical(d.after), d.source.client, d.source.version),
+      ]);
+      if ((results[0]?.meta.changes ?? 0) !== 1) return null;
+      const seq = results[1]?.meta.last_row_id;
+      if (seq === undefined) throw new Error("appendDatesCorrection: events insert returned no last_row_id");
+      return { seq };
     },
 
     async appendLike(now, l) {
