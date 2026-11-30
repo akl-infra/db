@@ -73,7 +73,7 @@ describe("[LDB-F76] mirrored_keys: schema and validation", () => {
     expect(d?.error).toBe("invalid_payload");
     expect(d?.path).toBe("/magic/mirrored_keys/1/key");
   });
-  it("[LDB-F76] the mirrored letter is on both hands without tripping the both-hands refusal for another chiral key", () => {
+  it("[LDB-F76] [LDB-F79] the mirrored letter is on both hands without tripping the both-hands refusal for another chiral key", () => {
     const p = withM([OPP], KEYS, { chiral_keys: [{ key: "t", same: { kind: "char", char: "x" }, opposite: { kind: "repeat" } }] });
     expect(spark1.validate(p)).toEqual({ ok: true });
     // each stand-in is a prior key of its own hand (left: same -> x; right: opposite -> repeat); the letter itself is not a prior key
