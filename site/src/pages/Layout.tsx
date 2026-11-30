@@ -9,6 +9,7 @@ import { createAsync } from "../lib/asyncData.ts";
 import { meResource } from "../session.ts";
 import { canSeeAdmin } from "../lib/adminGate.ts";
 import AuthorRef from "../ui/AuthorRef.tsx";
+import LayoutDates from "../ui/LayoutDates.tsx";
 import LayoutComments from "../ui/LayoutComments.tsx";
 import OwnerActions from "../ui/OwnerActions.tsx";
 
@@ -131,8 +132,7 @@ const LayoutPage: Component<LayoutPageProps> = (props) => {
                 <dd>{data.like_count}</dd>
                 <dt>{copy.layout.created}</dt>
                 <dd>{data.created_at}</dd>
-                <dt>{copy.layout.modified}</dt>
-                <dd>{data.modified_at}</dd>
+                <LayoutDates record={data} />
                 <dt>{copy.layout.formats}</dt>
                 <dd>
                   <For each={formatIds()}>{(id) => <span class="akl-badge">{id}</span>}</For>

@@ -51,7 +51,10 @@ export const copy = {
     copied: "Copied",
     likes: "Likes",
     created: "Created",
-    modified: "Modified",
+    // COPY: sign-off pending (saltorbit)
+    authorModified: "Author modified",
+    // COPY: sign-off pending (saltorbit)
+    recordModified: "Record modified",
     formats: "Formats stored",
     linkLabel: "External link",
     noLink: "No external link on file",

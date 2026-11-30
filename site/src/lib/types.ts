@@ -57,6 +57,9 @@ export interface LayoutRecord {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  // Last time a person changed the layout itself (API 1.42); null until a
+  // person's write sets it, never backfilled.
+  author_modified_at?: string | null;
   deleted: boolean;
   like_count: number;
   link?: string | null;
