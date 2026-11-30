@@ -2,6 +2,7 @@ import type { Component } from "solid-js";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { copy } from "../copy.ts";
 import { listLayouts } from "../api.ts";
+import { byListModifiedDesc, listModifiedDate } from "../lib/modified.ts";
 import { onLinkClick } from "../router.ts";
 import { rowClick } from "../lib/rowclick.ts";
 import { createAsync } from "../lib/asyncData.ts";
@@ -47,7 +48,7 @@ const Home: Component = () => {
     const sorted = out.slice();
     const key = sortKey();
     if (key === "likes") sorted.sort((x, y) => y.like_count - x.like_count);
-    else if (key === "modified") sorted.sort((x, y) => y.modified_at.localeCompare(x.modified_at));
+    else if (key === "modified") sorted.sort(byListModifiedDesc);
     else sorted.sort((x, y) => x.name.localeCompare(y.name));
     return sorted;
   });
@@ -117,7 +118,7 @@ const Home: Component = () => {
                           <AuthorRef userId={row.owner} linked />
                         </td>
                         <td data-col={copy.home.colLikes}>{row.like_count}</td>
-                        <td data-col={copy.home.colModified}>{row.modified_at.slice(0, 10)}</td>
+                        <td data-col={copy.home.colModified}>{listModifiedDate(row)}</td>
                       </tr>
                     );
                   }}

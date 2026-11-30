@@ -2,6 +2,7 @@ import type { Component } from "solid-js";
 import { For, Show, createMemo } from "solid-js";
 import { copy } from "../copy.ts";
 import { getAuthor, listLayouts } from "../api.ts";
+import { byListModifiedDesc, listModifiedDate } from "../lib/modified.ts";
 import { onLinkClick } from "../router.ts";
 import { createAsync } from "../lib/asyncData.ts";
 
@@ -66,7 +67,7 @@ const AuthorPage: Component<AuthorPageProps> = (props) => {
                           </a>
                         </td>
                         <td data-col={copy.home.colLikes}>{row.like_count}</td>
-                        <td data-col={copy.home.colModified}>{row.modified_at.slice(0, 10)}</td>
+                        <td data-col={copy.home.colModified}>{listModifiedDate(row)}</td>
                       </tr>
                     );
                   }}
