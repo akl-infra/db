@@ -23,7 +23,7 @@ const bindings = env as unknown as Bindings;
 const kindsApplied = new Set<string>();
 
 describe("the applier's kind table", () => {
-  it("[LDB-PV6] KINDS names exactly the kinds /v1/changes can serve, so a new kind cannot arrive unclassified", () => {
+  it("[LDB-PV6] [LDB-AD13] KINDS names exactly the kinds /v1/changes can serve, so a new kind cannot arrive unclassified", () => {
     expect(Object.keys(KINDS).filter((k) => k !== "admin.likes_set").sort()).toEqual([...KNOWN_KINDS].sort());
   });
 
@@ -41,9 +41,10 @@ describe("the applier's kind table", () => {
 
 describe("dump(S1) + apply(feed S1..S2) = dump(S2)", () => {
   for (const seed of [11, 12, 13, 14]) {
-    it(`[LDB-PV4] [LDB-PV5] [LDB-PV7] seed ${seed}: every feed table equals production's, the state tables are tracked stale, and a checkpoint resyncs them`, async () => {
+    it(`[LDB-PV4] [LDB-PV5] [LDB-PV7] [LDB-AD13] seed ${seed}: every feed table equals production's, the state tables are tracked stale, and a checkpoint resyncs them`, async () => {
       const sc = await scenario(seed);
       await sc.run(25);
+      await sc.correctDates();
       await sc.stateChange(`${seed}-a`);
       const up = harnessUpstream();
       const ms = { v: Date.parse("2026-11-02T03:00:00Z") };
@@ -59,7 +60,11 @@ describe("dump(S1) + apply(feed S1..S2) = dump(S2)", () => {
       expect(cmp0.stateEqual).toBe(true);
 
       // S2: more of production's writes, and one more state change
-      await sc.run(45);
+      await sc.run(20);
+      await sc.correctDates(); // [LDB-AD13] a dates correction in the applied range, with more writes after it
+      await sc.run(10);
+      await sc.correctDates();
+      await sc.run(15);
       await sc.stateChange(`${seed}-b`);
       const prodS2 = await buildDump(bindings, sc.clock);
       expect(prodS2.meta.seq).toBeGreaterThan(seeded.seq);
@@ -113,8 +118,8 @@ describe("dump(S1) + apply(feed S1..S2) = dump(S2)", () => {
 });
 
 describe("what the proof exercised", () => {
-  it("[LDB-PV5] the scenarios covered both scopes of every write kind the proof claims, upstream forks, tombstones, likes and links", () => {
-    for (const k of ["created:layout", "imported:layout", "imported:format", "updated:format", "format_added:format", "fingermap:format", "renamed:layout", "transferred:layout", "deleted:layout", "restored:layout", "upstream_deleted:layout", "liked", "unliked", "link_approved", "link_cleared", "admin.user_banned"]) {
+  it("[LDB-PV5] [LDB-AD13] the scenarios covered both scopes of every write kind the proof claims, upstream forks, tombstones, likes and links", () => {
+    for (const k of ["created:layout", "imported:layout", "imported:format", "updated:format", "format_added:format", "fingermap:format", "renamed:layout", "transferred:layout", "deleted:layout", "restored:layout", "upstream_deleted:layout", "dates_corrected", "liked", "unliked", "link_approved", "link_cleared", "admin.user_banned"]) {
       expect([...kindsApplied].sort().join(' '), k).toContain(k);
     }
   });

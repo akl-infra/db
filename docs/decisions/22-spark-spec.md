@@ -38,7 +38,7 @@ below.
 
 | envelope (layout identity, format-independent) | payload (`spark/1`'s own shape) |
 |---|---|
-| `id` (ULID, the identity: see §2's note on identity), `name`, `owner`, `layout_rev`, `created_at`, `modified_at`, `deleted`, `like_count`, `link`, `upstream`, `source` | `keys`, `board`, `magic?` |
+| `id` (ULID, the identity: see §2's note on identity), `name`, `owner`, `layout_rev`, `created_at`, `modified_at`, `author_modified_at` (null until a person's write sets it; decision 32), `deleted`, `like_count`, `link`, `upstream`, `source` | `keys`, `board`, `magic?` |
 | `formats["spark/1"]`: `{rev, created_at, modified_at, has_magic, source}` | |
 
 *Envelope shape: `db/src/core/records.ts:26-63` (`LayoutRow`, `FormatRow`).*

@@ -34,7 +34,7 @@ import type { AdminRow } from "../core/admins";
 import type { ClientRow, ClientStatus } from "../core/clients";
 import type { CommentQueueRow, CommentRow, CommentSort, CommentStatus, PublicCommentCount } from "../core/comments";
 import type { AuthorsHead, Head } from "../core/etag";
-import type { CommitInput, CommitResult, Event, EventDbRow, FeedFilter, Info, InfoKind, Like, LinkChange, Moderation, LinkSnapshot, EventSnapshot } from "../core/events";
+import type { CommitInput, CommitResult, DatesCorrection, Event, EventDbRow, FeedFilter, Info, InfoKind, Like, LinkChange, Moderation, LinkSnapshot, EventSnapshot } from "../core/events";
 import type { IdempotencyRow } from "../core/idempotency";
 import type { LinkQueueRow, LinkSubmissionRow, QueueStatus as LinkQueueStatus } from "../core/links";
 import type { BanRow } from "../core/moderation";
@@ -157,6 +157,8 @@ export interface LayoutReadStore {
 export interface EventStore {
   /** atomic, strong. The write commit: events (+ layout_revs), the layouts upsert, the format upsert, the optional destructive-budget count. Throws `nameTaken(name)` on a live-name clash and `RevConflictError` when another write took `n`. D1: events.ts commitWrite. */
   commitWrite(now: Clock, input: CommitInput): Promise<CommitResult>;
+  /** atomic. The admin dates correction: the layouts UPDATE (guarded by the before dates) plus an info `dates_corrected` event; null when the guard lost. D1: events.ts appendDatesCorrection. */
+  appendDatesCorrection(now: Clock, d: DatesCorrection): Promise<{ seq: number } | null>;
   /** single, strong. An informational event naming the layout (reads its name/owner first). D1: events.ts appendInfo. */
   appendInfo(now: Clock, info: Info): Promise<{ seq: number }>;
   /** single, strong. An actor-scoped admin event. D1: events.ts appendAdmin. */

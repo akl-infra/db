@@ -87,6 +87,11 @@ export type InfoKind =
   | "link_approved"
   | "link_rejected"
   | "link_cleared"
+  // docs/decisions/32-author-modified-at.md (API 1.42): an admin corrected a
+  // record's dates (`POST /v1/admin/layouts/dates`). INFORMATIONAL like
+  // link_approved (no rev, no layout_rev bump, no layout_revs row). It writes
+  // the three date columns and carries them in before/after.
+  | "dates_corrected"
   // docs/decisions/28-wpm-records.md: layout-scoped, never rev-bumping. The
   // feed is public, so `wpm_submitted` carries NO speed or proof while the
   // submission is pending (LDB-WPM7) -- only `wpm_approved` does.
@@ -129,6 +134,10 @@ export interface LayoutSnapshot {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  // docs/decisions/32: the layout's `author_modified_at` AFTER this event.
+  // OPTIONAL in the type because an event written before migration 0040 has
+  // no such key (read as null by the fold).
+  author_modified_at?: string | null;
   deleted: boolean;
   upstream: Upstream | null;
   source: Source | null;
@@ -153,6 +162,10 @@ export interface FormatSnapshot {
   has_combos?: boolean;
   source: Source | null;
   upstream?: Upstream | null;
+  // docs/decisions/32: present ONLY when this format write set the layout's
+  // `author_modified_at` (a person changed the payload); then it is the value
+  // the layout holds after the event. Absent: the write left it alone.
+  author_modified_at?: string;
 }
 // L5 moderation (§4.4, LDB-MD3): the `after` of a `link_approved` /
 // `link_cleared` event -- never a full `LayoutSnapshot` (these are
@@ -163,7 +176,14 @@ export interface LinkSnapshot {
   scope: "link";
   link: string | null;
 }
-export type EventSnapshot = LayoutSnapshot | FormatSnapshot | LinkSnapshot;
+// docs/decisions/32: the before/after of a `dates_corrected` event -- the three dates only.
+export interface DatesSnapshot {
+  scope: "dates";
+  created_at: string;
+  modified_at: string;
+  author_modified_at: string | null;
+}
+export type EventSnapshot = LayoutSnapshot | FormatSnapshot | LinkSnapshot | DatesSnapshot;
 
 // One scope-write, fully specified by the caller (`core/write.ts`'s verb
 // functions each build this from a fresh read plus their own checks) --
@@ -208,6 +228,11 @@ export interface CommitInput {
   via: string;
   admin?: boolean;
   source: Source;
+  // docs/decisions/32: set ONLY by `core/dates.ts` (the admin dates
+  // correction): the layout's `author_modified_at` after the write, taken
+  // as given (null clears it). Every other write leaves this out and gets
+  // `authorModifiedAtAfter`'s rule.
+  authorModifiedAtOverride?: { value: string | null };
   // The FINAL upstream value this write leaves (already computed by the
   // caller via `core/upstream.ts`'s `nextUpstream`, from the SAME fresh
   // read `currentLayout` came from -- MF-12).
@@ -242,11 +267,39 @@ export function layoutSnapshot(l: {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  author_modified_at?: string | null;
   deleted: boolean;
   upstream: Upstream | null;
   source: Source | null;
 }): LayoutSnapshot {
-  return { scope: "layout", ...l };
+  return { scope: "layout", ...l, author_modified_at: l.author_modified_at ?? null };
+}
+
+// docs/decisions/32-author-modified-at.md [LDB-AD2]: does THIS write count as
+// a person changing the layout? Yes iff the actor is not a `system:*` actor
+// AND it is a create, a rename to a different name, or a format write whose
+// payload (or stored format id) differs from what the layout holds for that
+// lineage (a lineage the layout did not have yet counts as different).
+// Deletes, restores, transfers, likes, links, comments and WPM never reach
+// here as qualifying writes; an admin person editing keys does qualify (the
+// rule is about the actor being a person, not about who owns the layout).
+export function isAuthorEdit(input: CommitInput): boolean {
+  if (input.actor.startsWith("system:")) return false;
+  if (input.creating) return true;
+  if (input.layout !== undefined && input.layout.kind === "renamed" && input.currentLayout !== null && input.layout.name !== input.currentLayout.name) return true;
+  if (input.format !== undefined && (input.format.kind === "updated" || input.format.kind === "fingermap" || input.format.kind === "format_added")) {
+    const existing = input.currentFormats.get(input.format.lineage);
+    if (existing === undefined) return true;
+    if (existing.format !== input.format.format) return true;
+    return canonical(existing.payload) !== canonical(input.format.payload);
+  }
+  return false;
+}
+
+/** The layout's `author_modified_at` once `input` has committed. */
+export function authorModifiedAtAfter(input: CommitInput): string | null {
+  if (input.authorModifiedAtOverride !== undefined) return input.authorModifiedAtOverride.value;
+  return isAuthorEdit(input) ? input.modified_at : (input.currentLayout?.author_modified_at ?? null);
 }
 
 export function formatSnapshot(f: {
@@ -261,6 +314,7 @@ export function formatSnapshot(f: {
   has_combos: boolean;
   source: Source | null;
   upstream?: Upstream | null;
+  author_modified_at?: string;
 }): FormatSnapshot {
   return { scope: "format", ...f };
 }
@@ -356,6 +410,24 @@ export interface LinkChange {
 
 export async function appendLinkChange(dbArg: StoreArg, now: Clock, l: LinkChange): Promise<{ seq: number; link: string | null; budgetProbe?: { clientId: string; countInWindow: number; liveLayouts: number } }> {
   return toStore(dbArg).events.appendLinkChange(now, l);
+}
+
+// docs/decisions/32: the ONLY writer of the three date columns outside commitWrite.
+// One batch: the `layouts` UPDATE guarded by the `before` dates (a lost race changes
+// 0 rows and the event is not inserted), then the event. Returns null when the guard
+// lost (the caller re-reads and decides again).
+export interface DatesCorrection {
+  layoutId: string;
+  before: DatesSnapshot;
+  after: DatesSnapshot;
+  actor: string;
+  via: string;
+  source: Source;
+  detail?: object;
+}
+
+export async function appendDatesCorrection(dbArg: StoreArg, now: Clock, d: DatesCorrection): Promise<{ seq: number } | null> {
+  return toStore(dbArg).events.appendDatesCorrection(now, d);
 }
 
 export interface Like {
@@ -497,6 +569,14 @@ function withUpstream(l: LayoutSnapshot, upstream: Upstream | null): LayoutSnaps
   return { ...l, upstream };
 }
 
+function withAuthorModifiedAt(l: LayoutSnapshot, author_modified_at: string | null): LayoutSnapshot {
+  return { ...l, author_modified_at };
+}
+
+function withDates(l: LayoutSnapshot, created_at: string, modified_at: string, author_modified_at: string | null): LayoutSnapshot {
+  return { ...l, created_at, modified_at, author_modified_at };
+}
+
 function revKey(lineage: string | null, rev: number): string {
   return `${lineage ?? ""} ${rev}`;
 }
@@ -528,6 +608,9 @@ export function foldLayout(events: Event[], revs: Map<string, { format: string |
         if (after.upstream !== undefined && layout !== null) {
           layout = withUpstream(layout, after.upstream);
         }
+        if (after.author_modified_at !== undefined && layout !== null) {
+          layout = withAuthorModifiedAt(layout, after.author_modified_at);
+        }
       } else {
         throw new Error(`foldLayout: rev-bumping event (seq ${e.seq}) has an unexpected 'after' scope`);
       }
@@ -541,6 +624,11 @@ export function foldLayout(events: Event[], revs: Map<string, { format: string |
     } else if (e.kind === "link_approved" || e.kind === "link_cleared") {
       if (e.after === null || e.after.scope !== "link") throw new Error(`foldLayout: ${e.kind} event (seq ${e.seq}) has no link 'after'`);
       link = e.after.link;
+    } else if (e.kind === "dates_corrected") {
+      if (e.after === null || e.after.scope !== "dates") throw new Error(`foldLayout: dates_corrected event (seq ${e.seq}) has no dates 'after'`);
+      if (layout === null) throw new Error(`foldLayout: dates_corrected event (seq ${e.seq}) precedes any write`);
+      const { created_at, modified_at, author_modified_at } = e.after;
+      layout = withDates(layout, created_at, modified_at, author_modified_at);
     }
   }
 
@@ -550,7 +638,7 @@ export function foldLayout(events: Event[], revs: Map<string, { format: string |
   for (const [lin, snap] of formats) {
     const rev = revs.get(revKey(lin, snap.rev));
     if (rev === undefined) throw new Error(`foldLayout: no layout_revs entry for lineage '${lin}' rev ${snap.rev}`);
-    const { scope: _s2, upstream: _u, ...rest } = snap;
+    const { scope: _s2, upstream: _u, author_modified_at: _a, ...rest } = snap;
     // design/alts/07-format.md: a historical event's `after_json` predating
     // has_alts/has_combos simply lacks the keys -- default false, same
     // fallback the stored-column read path (`rowToFormat`) never needs
@@ -558,7 +646,7 @@ export function foldLayout(events: Event[], revs: Map<string, { format: string |
     formatRows.set(lin, { ...rest, has_alts: rest.has_alts ?? false, has_combos: rest.has_combos ?? false, payload: rev.payload });
   }
   return {
-    layout: { ...layoutRow, like_count: Math.max(0, likeCount), link },
+    layout: { ...layoutRow, author_modified_at: layoutRow.author_modified_at ?? null, like_count: Math.max(0, likeCount), link },
     formats: formatRows,
   };
 }

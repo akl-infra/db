@@ -464,6 +464,7 @@ trimmed, `?format=spark/1`):
   "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "name": "io",
   "owner": "761732338744557568", "layout_rev": 1,
   "created_at": "2022-12-07T23:24:35Z", "modified_at": "2022-12-07T23:24:35Z",
+  "author_modified_at": null,
   "deleted": false, "like_count": 15, "link": null,
   "upstream": { "source": "cmini", "id": "io", "state": "following" },
   "formats": {
@@ -481,6 +482,16 @@ trimmed, `?format=spark/1`):
 restore); each entry under `formats` moves on a write to THAT format only
 (§5's `If-Match` scopes on exactly this split). There is no single top-level
 `rev` any more — a layout can have several independently-versioned formats.
+
+`author_modified_at` (API 1.42) is the last time a **person** changed the layout
+itself: created it, renamed it, or saved a format whose payload differs from the
+stored one (any change to keys, fingers, fingermap, board, magic, alts or
+combos; re-sending an identical payload is not a change). It never moves for a
+`system:*` actor (magic seed, thumb relabel, bulk revert, import), nor for a
+delete, restore, transfer, like, link, comment or WPM record. It is `null`
+until a person's write sets it, and nothing is backfilled: show
+`author_modified_at` when it is set, and otherwise fall back to
+`max(record modified_at, format modified_at)`. `modified_at` keeps its meaning.
 
 **Asking for `mana2/1`** derives it on the fly (never writes, never caches)
 and names its source:
@@ -1221,6 +1232,7 @@ silently drift from what `src/index.ts` actually registers.
 | POST | `/v1/admin/dump` | admin | — | 200 (`{seq, layout_count, written_at}`) | `not_admin`, lane errors |
 | POST | `/v1/admin/magic-seed` | admin | `{ref, magic}` | 200 (`{id, name, rev, has_magic, upstream}`) — a SYSTEM write (`system:magic-seed` / `seed:aklgg`) that never forks the record | `bad_request`, `not_admin`, `not_found`, `format_absent`, `invalid_payload`, `magic_collision`, `magic_needs_unique_key`, `magic_edited`, lane errors |
 | POST | `/v1/admin/relabel-magic-thumbs` | admin | `{dry_run?}` (or `?dry_run=1`) | 200 (`{dry_run, relabeled_layouts, relabeled_keys, layouts}`) — one-off pass (LDB-I28): a magic key (`@`/`*`) cmini stored at row >= 3 under a placeholder non-thumb finger is relabelled to the thumb it actually is, as an `imported` rev bump (`system:relabel-magic-thumbs` / `admin:relabel-magic-thumbs`); paginates the whole corpus to completion, idempotent, dry-run writes nothing | `not_admin`, lane errors |
+| POST | `/v1/admin/layouts/dates` | admin | `{items: [{id, created_at?, modified_at?, author_modified_at?, expect?}], dry_run?}` (1–50 items; dates are UTC ISO-8601 whole seconds with a `Z`, not in the future, `created_at` ≤ `modified_at` and ≤ `author_modified_at`; `author_modified_at: null` clears it; `expect` is a per-item compare-and-set on the current values) | 200 (`{dry_run, counts, items: [{id, outcome, before?, after?, seq?, layout_rev?, reason?}]}`; `outcome` is `corrected`, `no_op`, `stale`, `invalid`, `not_found` or `conflict`, and one bad item never fails the others) — API 1.42: one informational `dates_corrected` event per changed record (`rev` null, `layout_rev` unchanged; an item whose values already hold is a `no_op` with no event, so a retried call is idempotent) | `bad_request`, `not_admin`, lane errors |
 | POST | `/v1/admin/clients` | admin | `{name, pubkey, owner_user_id, caps, discord_app_id?}` | 201 | `bad_request`, `not_admin`, lane errors |
 | DELETE | `/v1/admin/clients/:id` | admin | — | 200 | `not_admin`, `not_found`, lane errors |
 | GET | `/v1/admin/clients` | admin | — | 200 | `not_admin`, lane errors |

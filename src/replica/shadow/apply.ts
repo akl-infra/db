@@ -28,7 +28,7 @@ export const STATE_TABLES = ["authors", "admins", "clients", "bans", "import_sta
 export type StateTable = (typeof STATE_TABLES)[number];
 
 /** How an event is applied. "write" is the commitWrite path (rev-bumping); "row" is the events row alone. */
-export type ApplyKind = "write" | "like" | "unlike" | "link" | "row";
+export type ApplyKind = "write" | "like" | "unlike" | "link" | "dates" | "row";
 
 export interface KindRule {
   apply: ApplyKind;
@@ -56,6 +56,7 @@ export const KINDS: Record<string, KindRule> = {
   unliked: { apply: "unlike", state: [] },
   link_approved: { apply: "link", state: ["link_submissions"] },
   link_cleared: { apply: "link", state: ["link_submissions"] },
+  dates_corrected: { apply: "dates", state: [] },
   link_submitted: row("link_submissions"),
   link_rejected: row("link_submissions"),
   upstream_changed: row("import_map", "import_state"),
@@ -134,6 +135,8 @@ export interface LayoutAfter {
   layout_rev: number;
   created_at: string;
   modified_at: string;
+  /** Absent in an event written before migration 0040. */
+  author_modified_at?: string | null;
   deleted: boolean;
   upstream: { source: string; id: string; state: string } | null;
   source: FeedSource | null;
@@ -151,6 +154,8 @@ export interface FormatAfter {
   has_combos?: boolean;
   source: FeedSource | null;
   upstream?: { source: string; id: string; state: string } | null;
+  /** Present only when this write set the layout's author_modified_at. */
+  author_modified_at?: string;
 }
 
 const lineageOf = (format: string): string => (format.lastIndexOf("/") === -1 ? format : format.slice(0, format.lastIndexOf("/")));
@@ -225,16 +230,16 @@ function writeStatements(db: D1Database, ev: FeedEvent, payload: unknown): D1Pre
     stmts.push(
       db
         .prepare(
-          `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
-           VALUES (?, ?, ?, COALESCE((SELECT n FROM layouts WHERE id = ?), 0) + 1, ?, ?, ?, ?, (SELECT COUNT(*) FROM likes WHERE layout_id = ?), NULL, ?, ?, ?, ?, ?)
+          `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
+           VALUES (?, ?, ?, COALESCE((SELECT n FROM layouts WHERE id = ?), 0) + 1, ?, ?, ?, ?, ?, (SELECT COUNT(*) FROM likes WHERE layout_id = ?), NULL, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
-             created_at = excluded.created_at, modified_at = excluded.modified_at, deleted = excluded.deleted,
+             created_at = excluded.created_at, modified_at = excluded.modified_at, author_modified_at = excluded.author_modified_at, deleted = excluded.deleted,
              like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = excluded.id),
              upstream_source = excluded.upstream_source, upstream_id = excluded.upstream_id, upstream_state = excluded.upstream_state,
              source_client = excluded.source_client, source_version = excluded.source_version`,
         )
-        .bind(id, after.name, after.owner, id, after.layout_rev, after.created_at, after.modified_at, after.deleted ? 1 : 0, id, after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null, sc, sv),
+        .bind(id, after.name, after.owner, id, after.layout_rev, after.created_at, after.modified_at, after.author_modified_at ?? null, after.deleted ? 1 : 0, id, after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null, sc, sv),
     );
     return stmts;
   }
@@ -242,12 +247,14 @@ function writeStatements(db: D1Database, ev: FeedEvent, payload: unknown): D1Pre
   // a format-scope event: the layout row keeps its fields and takes the next n, a re-counted like_count, and (for the
   // lineage that forks upstream) the snapshot's upstream; the layout_formats row is upserted
   const upstreamSet = "upstream" in after && after.upstream !== undefined;
+  // docs/decisions/32: a format write by a person sets the layout's author_modified_at; the snapshot says so by carrying it
+  const authorSet = typeof after.author_modified_at === "string";
   stmts.push(
     db
       .prepare(
-        `UPDATE layouts SET n = n + 1, like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = ?)${upstreamSet ? ", upstream_source = ?, upstream_id = ?, upstream_state = ?" : ""} WHERE id = ?`,
+        `UPDATE layouts SET n = n + 1, like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = ?)${upstreamSet ? ", upstream_source = ?, upstream_id = ?, upstream_state = ?" : ""}${authorSet ? ", author_modified_at = ?" : ""} WHERE id = ?`,
       )
-      .bind(...[id, ...(upstreamSet ? [after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null] : []), id]),
+      .bind(...[id, ...(upstreamSet ? [after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null] : []), ...(authorSet ? [after.author_modified_at] : []), id]),
   );
   const [fsc, fsv] = snapshotSource(after.source);
   stmts.push(
@@ -312,6 +319,16 @@ export async function eventStatements(deps: ApplyDeps, ev: FeedEvent): Promise<{
       return {
         kind,
         stmts: [eventInsert(db, ev), likeStmt, db.prepare("UPDATE layouts SET like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = ?) WHERE id = ?").bind(ev.layout_id, ev.layout_id)],
+      };
+    }
+    case "dates": {
+      if (ev.layout_id === null) throw new FollowerRefusal(ev.seq, ev.kind, "a dates event without a layout id");
+      const after = ev.after as { scope?: unknown; created_at?: unknown; modified_at?: unknown; author_modified_at?: unknown } | null;
+      if (after === null || after.scope !== "dates" || typeof after.created_at !== "string" || typeof after.modified_at !== "string" || (after.author_modified_at !== null && typeof after.author_modified_at !== "string")) throw new FollowerRefusal(ev.seq, ev.kind, "a dates event without a dates 'after'");
+      if ((await one(db, "SELECT 1 AS x FROM layouts WHERE id = ?", ev.layout_id)) === null) throw new FollowerRefusal(ev.seq, ev.kind, `a dates event of layout ${ev.layout_id}, which this database does not have`);
+      return {
+        kind,
+        stmts: [eventInsert(db, ev), db.prepare("UPDATE layouts SET created_at = ?, modified_at = ?, author_modified_at = ? WHERE id = ?").bind(after.created_at, after.modified_at, after.author_modified_at, ev.layout_id)],
       };
     }
     case "link": {

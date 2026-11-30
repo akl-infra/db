@@ -72,6 +72,7 @@ const INFO_KINDS_MAP: Record<InfoKind, true> = {
   "admin.user_unbanned": true,
   "admin.author_renamed": true,
   link_submitted: true,
+  dates_corrected: true,
   link_approved: true,
   link_rejected: true,
   link_cleared: true,
