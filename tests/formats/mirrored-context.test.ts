@@ -62,3 +62,13 @@ describe("[LDB-F79] [LDB-F80] a mirrored letter as a context: the compile", () =
     expect([sw["a"], sw["e"], sw["a"], sw["e"], sw["ya"]]).toEqual(["e", "a", "e", "a", undefined]);
   });
 });
+
+describe("[LDB-F79] no double firing", () => {
+  it("[LDB-F79] a swap triggered by y drops the letter-keyed rows of its members (a scaffold row, a rule after y on a member); other letter rows stay", () => {
+    const pay = p({ magic_keys: [{ key: "*", default: { kind: "repeat" }, rules: [{ after: "y", emit: "e" }] }], adaptive_swaps: [{ trigger: "y", swap: ["*", "a"] }] }) as Payload;
+    const rows = Object.fromEntries(spark1.compileMagic(pay).filter((r) => typeof r.inputs === "string").map((r) => [r.inputs as string, r.output as string]));
+    expect(rows["y*"]).toBeUndefined(); // the swap decides what * types after either copy
+    expect([rows["*"], rows["*"], rows["a"], rows["a"]]).toEqual(["a", "a", "e", "e"]);
+    expect(rows["l*"]).toBe("ll"); // the scaffold elsewhere is untouched
+  });
+});

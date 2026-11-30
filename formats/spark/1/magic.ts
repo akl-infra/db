@@ -518,6 +518,12 @@ export function computeRows(magic: MagicIntent | undefined, keys: Record<string,
       rows.push({ inputs: t + a, output: t + emission(m, keys, sw.trigger, b), type: "adaptive", from: `adaptive_swaps[${i}]` });
       rows.push({ inputs: t + b, output: t + emission(m, keys, sw.trigger, a), type: "adaptive", from: `adaptive_swaps[${i}]` });
     }
+    // ... and the letter-keyed rows for its members go (a scaffold row, a rule after the letter on a member): the swap row replaces them on a plain key, and
+    // left in, a resolver arming rules off the emitted letter would also fire them after a copy (a double firing)
+    if (copiesOf.has(sw.trigger)) {
+      const drop = new Set([sw.trigger + a, sw.trigger + b]);
+      for (let k = rows.length - 1; k >= 0; k--) if (rows[k]!.type !== "adaptive" && typeof rows[k]!.inputs === "string" && drop.has(rows[k]!.inputs as string)) rows.splice(k, 1);
+    }
   });
 
   // LDB-F77: an adaptive swap on the same trigger and key beats a mirrored three-character row (as it beats the ordinary chiral row: the swap's own row
