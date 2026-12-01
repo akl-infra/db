@@ -221,6 +221,13 @@ describe("[LDB-P1] PATCH {format, fingermap|magic}: that format's scope", () => 
     expect(body.payload.shift).toEqual(shift);
     const events = await eventsFor(record.id);
     expect(events.at(-1)).toMatchObject({ kind: "updated", detail: { fields: ["shift"] } });
+    const pairsOnly = { keys: [], pairs: [{ base: "b", shifted: "!" }] }; // a pairs-only shift: no shift key of its own
+    const res2 = await patch(record.id, headers, { format: "spark/1", shift: pairsOnly }, `"spark:${record.formatRev + 1}"`);
+    expect(res2.status).toBe(200);
+    await expect(res2.json()).resolves.toMatchObject({ payload: { shift: pairsOnly } });
+    const empty = await patch(record.id, headers, { format: "spark/1", shift: { keys: [] } }, `"spark:${record.formatRev + 2}"`);
+    expect(empty.status).toBe(400);
+    await expect(empty.json()).resolves.toMatchObject({ error: "invalid_payload", path: "/shift" });
   });
 
   it("[LDB-F46] combos alone -> 200, has_combos true, payload.combos set (two-key seed)", async () => {

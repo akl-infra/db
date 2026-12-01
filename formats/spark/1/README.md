@@ -143,7 +143,10 @@ An optional top-level `shift` declares the layout's shift keys for analyzers:
 }
 ```
 
-`keys` (required, at least one entry) lists shift keys in priority order.
+`keys` (required) lists shift keys in priority order. It may be empty when
+`pairs` is not: a pairs-only shift declares no shift key, only overrides of the
+pairs a reader's own default shift types (a reader with none ignores it). A
+`shift` with neither keys nor pairs is refused (`path: "/shift"`).
 `key` is one code point (not checked against the layout), no two entries the same;
 `for` (`"left"` or `"right"`, optional) is the hand of the keys it shifts, not
 where it sits; absent means both hands. `pairs` (optional) overrides the
