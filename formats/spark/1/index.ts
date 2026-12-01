@@ -631,6 +631,11 @@ function validateShift(p: Payload): ErrBody | null {
   const shift = p.shift;
   if (shift === undefined) return null;
   const bad = (message: string, path: string): ErrBody => ({ error: "invalid_payload", message, path });
+  // A pairs-only shift (`keys: []`, `pairs` non-empty) declares no shift key
+  // of its own: its pairs override the ones a reader's own default shift
+  // types (aklgg's implicit pinky shifts, say). Neither keys nor pairs says
+  // nothing, so it is refused rather than stored as a no-op.
+  if (shift.keys.length === 0 && (shift.pairs ?? []).length === 0) return bad("shift needs at least one keys[] entry or one pairs[] entry", "/shift");
   const seenKeys = new Set<string>();
   for (let i = 0; i < shift.keys.length; i++) {
     const k = shift.keys[i]!.key;

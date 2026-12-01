@@ -32,8 +32,10 @@ the other (`[LDB-V5]`).
 
 `spark/1` gains one additive optional top-level field, `shift`:
 `{"keys": [{"key": "⇧", "for": "right"}, {"key": "⇪", "for": "left"}], "pairs": [{"base": "'", "shifted": "_"}, {"base": ";", "shifted": null}]}`.
-`keys` (required, at least one entry, no upper bound) lists the shift keys in
-priority order; each is `{key, for?}`: `key` exactly one code point (not checked
+`keys` (required, no upper bound) lists the shift keys in
+priority order, and may be empty when `pairs` is not (a pairs-only shift:
+no shift key of its own, only overrides of the pairs a reader's own default
+shift types; neither keys nor pairs is refused at `/shift`); each is `{key, for?}`: `key` exactly one code point (not checked
 against the layout: an entry whose char is on no key declares a shift that
 only a magic rule's `emit` can produce), no two entries sharing a `key`;
 `for` is `"left"` or `"right"`, the hand of the keys it shifts, absent meaning

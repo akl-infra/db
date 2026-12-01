@@ -28,6 +28,14 @@ describe("[LDB-F82] spark/1 shift", () => {
     expect(spark1.validate(withShift({ keys: [E("⇧")], pairs: [] })).ok).toBe(true);
   });
 
+  it("[LDB-F82] accepts a pairs-only shift: no shift key, only overrides of a reader's own default shift's pairs (aklgg's implicit pinky shifts)", () => {
+    const shift = { keys: [], pairs: [{ base: "'", shifted: "_" }] };
+    expect(spark1.validate(withShift(shift)).ok).toBe(true);
+    expect(spark1.validate({ keys: KEYS.filter((k) => k.char !== "⇧" && k.char !== "⇪"), shift: { keys: [], pairs: [{ base: ";", shifted: null }] } }).ok).toBe(true); // no shift char on the board at all
+    expect(refusal(withShift({ keys: [], pairs: [{ base: "'", shifted: "_" }, { base: "'", shifted: null }] }))).toMatchObject({ error: "invalid_payload", path: "/shift/pairs/1/base" }); // the pair checks still run
+    expect(spark1.validate(spark1.edits!.setShift!({ keys: KEYS } as Payload, shift)).ok).toBe(true); // the PATCH verb's re-run
+  });
+
   it("[LDB-F82] stores as written: an off-layout shift `key`, an off-layout base, astral chars, a shifted char that is a key", () => {
     expect(spark1.validate(withShift({ keys: [E("Z")] })).ok).toBe(true);
     expect(spark1.validate(withShift({ keys: [E("⇧")], pairs: [{ base: "∞", shifted: "a" }, { base: "😀", shifted: "⇧" }] })).ok).toBe(true);
@@ -36,7 +44,8 @@ describe("[LDB-F82] spark/1 shift", () => {
   it("[LDB-F82] refuses a malformed shape, naming the path", () => {
     const cases: [unknown, string][] = [
       [{}, "/shift"],
-      [{ keys: [] }, "/shift/keys"],
+      [{ keys: [] }, "/shift"], // neither keys nor pairs (a pairs-only shift needs a pair)
+      [{ keys: [], pairs: [] }, "/shift"],
       [{ keys: ["⇧"] }, "/shift/keys/0"], // the old string form
       [{ keys: [{}] }, "/shift/keys/0"],
       [{ keys: [E("⇧", "both")] }, "/shift/keys/0/for"],

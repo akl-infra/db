@@ -438,8 +438,12 @@ API 1.44 (LDB-F82): `shift` is an optional top-level object,
 declaring one-shot shift for analyzers: a shift key is an ordinary key on
 the board, pressed before the key it shifts.
 
-- `keys` (required, at least 1 entry, no upper bound -- no array here has
-  one) lists shift keys in priority order. Each entry is `{key, for?}`
+- `keys` (required, no upper bound -- no array here has one) lists shift
+  keys in priority order. It may be empty when `pairs` is not: a
+  pairs-only shift declares no shift key of its own, only overrides of the
+  pairs a reader's own default shift types (aklgg's implicit pinky
+  shifts; a reader with no default shift ignores it). A `shift` with
+  neither keys nor pairs is refused at `/shift` (row 8c). Each entry is `{key, for?}`
   (nothing else is allowed on it). `key` is exactly ONE code point; no two entries share a
   `key`. It is not checked against the layout's keys (amended-style
   permissiveness, as for off-layout alt literals, §5a; a reader with no
@@ -492,7 +496,7 @@ error}`. Checks run in this order, each stopping at the first failure:
 | 8 | magic semantics (single-code-point fields, rule shapes -- `after`/`emit` non-empty, no duplicate `after`, no magic/chiral key sharing a character, reserved `rules[].type` words) | `invalid_payload` or `reserved_rule_type` | `/magic/...` |
 | 8a | `alts[]` semantics (§5a) -- ngram is 1-3 items each one code point or `null`, `null` only mid-3-ngram (literals need not be on the layout, LDB-F71), `fingers` one entry per item with `null` exactly at the wildcard (no "must differ" rule), no duplicate ngram (a one-item ngram: no duplicate key/finger pair) | `invalid_payload` | `/alts/<i>/ngram`, `/alts/<i>/fingers` |
 | 8b | `combos[]` semantics (§5b) -- two distinct layout keys, no duplicate pair, output length, no duplicate output | `invalid_payload` | `/combos/...` |
-| 8c | `shift` semantics (§5c) -- `keys[].key` and `pairs[].base`/`shifted` each one code point (`shifted` may be `null`), distinct `key`s, no two `pairs` with the same `base` | `invalid_payload` | `/shift/keys/<i>/key`, `/shift/pairs/<i>/base`, `/shift/pairs/<i>/shifted` |
+| 8c | `shift` semantics (§5c) -- at least one `keys` or `pairs` entry; `keys[].key` and `pairs[].base`/`shifted` each one code point (`shifted` may be `null`), distinct `key`s, no two `pairs` with the same `base` | `invalid_payload` | `/shift`, `/shift/keys/<i>/key`, `/shift/pairs/<i>/base`, `/shift/pairs/<i>/shifted` |
 | 9 | the lowering has no collision (5.3) | `magic_collision` | the later side's `/magic/...` pointer |
 
 *`db/formats/spark/1/index.ts:321-378` (`validate`), in this exact order. Checks 6-9 read `payload.magic` only when present; 8a/8b read `payload.alts`/`payload.combos` only when present (design/alts/07-format.md, LDB-F44, added 2026-09-30 -- this table's numbering keeps checks 1-9's own numbers for the pre-existing rows rather than renumbering the whole sequence).*
