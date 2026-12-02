@@ -76,6 +76,20 @@ describe("[LDB-F82] spark/1 shift", () => {
     expect(spark1.validate({ ...p, shift: { keys: [{ key: "⇧" }, { key: "⇧" }] } }).ok).toBe(false); // still unique
   });
 
+  it("[LDB-F82] a combo or a chiral key may output a shift char, with no board key carrying it (aklgg's generic shift)", () => {
+    const keys = KEYS.slice(0, 2);
+    const combo = { keys, combos: [{ keys: ["a", "'"], output: "⇧" }], shift: { keys: [{ key: "⇧" }] } };
+    expect(spark1.validate(combo).ok).toBe(true);
+    const chiral = { keys, magic: { magic_keys: [], chiral_keys: [{ key: "'", same: { kind: "char", char: "⇧" }, opposite: { kind: "char", char: "⇧" } }] }, shift: { keys: [{ key: "⇧" }] } };
+    expect(spark1.validate(chiral).ok).toBe(true);
+    // stored as written: a validated payload re-validates unchanged after a JSON round trip (what the API stores and serves)
+    for (const p of [combo, chiral]) {
+      const back = JSON.parse(JSON.stringify(p));
+      expect(back).toEqual(p);
+      expect(spark1.validate(back).ok).toBe(true);
+    }
+  });
+
   it("[LDB-F82] shift and mirrored_keys validate independently and together", () => {
     const keys = [...KEYS, { char: "y", row: 0, col: 1, finger: "LP" }, { char: "y", row: 0, col: 8, finger: "RP" }];
     const mirrored = { magic_keys: [], mirrored_keys: [{ key: "y", prefer: "opposite" }] };
