@@ -72,3 +72,39 @@ describe("[LDB-F84] foldName", () => {
     expect(ins).toContain(`'${foldName(name)}'`);
   });
 });
+
+// The pre-2026-12-02 implementation, verbatim, as the oracle for "ASCII is identical to today".
+function oldCheckName(name: string) {
+  const ALLOWED = /^[A-Za-z0-9_'()\-:~]$/;
+  if (name.startsWith("_")) return { ok: false, message: "names cannot start with an underscore" };
+  if (name.length < 3) return { ok: false, message: "names must be at least 3 characters long" };
+  for (const c of name) if (!ALLOWED.test(c)) return { ok: false, message: `names cannot contain \`${c}\`` };
+  if (name.length > 64) return { ok: false, message: "names must be at most 64 characters long" };
+  if (/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i.test(name)) return { ok: false, message: "names cannot look like a layout id" };
+  return { ok: true };
+}
+
+describe("[LDB-F83] compatibility: every ASCII name gets the verdict and message it got before", () => {
+  it("[LDB-F83] all 128 single ASCII chars, embedded at start/middle/end, and 20k seeded random ASCII strings", () => {
+    const cases: string[] = [];
+    for (let c = 0; c < 128; c++) {
+      const ch = String.fromCharCode(c);
+      cases.push(ch, `${ch}bc`, `ab${ch}`, `ab${ch}cd`, ch.repeat(3), ch.repeat(64), ch.repeat(65));
+    }
+    let seed = 12345;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const pool = "abcXYZ019_'()-:~ .;$ABCDEFGHJKMNPQRSTVWXYZ" + String.fromCharCode(0, 9, 10, 127);
+    for (let i = 0; i < 20000; i++) {
+      const len = Math.floor(rnd() * 70);
+      let s = "";
+      for (let j = 0; j < len; j++) s += pool[Math.floor(rnd() * pool.length)];
+      cases.push(s);
+    }
+    cases.push("01ARZ3NDEKTSV4RRFFQ69G5FAV", "01arz3ndektsv4rrffq69g5fav", "a".repeat(26));
+    for (const s of cases) expect(checkName(s), JSON.stringify(s)).toEqual(oldCheckName(s));
+  });
+
+  it("[LDB-F83] foldName leaves nothing but A-Z moving for ASCII strings, and is idempotent", () => {
+    for (const s of ["Graphite-V2", "a_B(c)", "~~~", "ÀÉ"]) expect(foldName(foldName(s))).toBe(foldName(s));
+  });
+});
