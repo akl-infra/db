@@ -4,6 +4,7 @@
 // core/revert.ts's two event reads, moved verbatim, plus the
 // destructive-budget statement (only commitWrite/appendLinkChange batch it).
 import { canonical } from "../../core/canonical";
+import { foldName } from "../../core/names";
 import { DESTRUCTIVE_WINDOW_SECONDS, destructiveBudgetKey, type DestructiveBudgetRow } from "../../core/destructive-budget";
 import { alreadyLiked as alreadyLikedError, nameTaken, notFound, notLiked as notLikedError } from "../../core/errors";
 import {
@@ -72,8 +73,9 @@ export function d1EventStore(db: D1Database): EventStore {
       const at = now();
       const id = input.layoutId;
 
-      // LDB-L8a: no separate name-clash pre-read. `layouts_name_live` (a
-      // partial UNIQUE index on `name WHERE deleted = 0`) is the ONLY
+      // LDB-L8a: no separate name-clash pre-read. `layouts_name_fold_live`
+      // (migrations/0041: a partial UNIQUE index on `name_fold WHERE deleted = 0`,
+      // name_fold = foldName(name), every script) is the ONLY
       // enforcement point -- a live layout-scope write that would clash fails
       // the batch below with `UNIQUE constraint failed: layouts.name`, caught
       // right after `db.batch()` and mapped to `nameTaken()`.
@@ -195,10 +197,10 @@ export function d1EventStore(db: D1Database): EventStore {
       stmts.push(
         db
           .prepare(
-            `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+            `INSERT INTO layouts (id, name, name_fold, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
+           name = excluded.name, name_fold = excluded.name_fold, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
            created_at = excluded.created_at, modified_at = excluded.modified_at, author_modified_at = excluded.author_modified_at, deleted = excluded.deleted,
            like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = excluded.id),
            upstream_source = excluded.upstream_source, upstream_id = excluded.upstream_id, upstream_state = excluded.upstream_state,
@@ -207,6 +209,7 @@ export function d1EventStore(db: D1Database): EventStore {
           .bind(
             id,
             finalName,
+            foldName(finalName),
             finalOwner,
             nCursor,
             finalLayoutRev,

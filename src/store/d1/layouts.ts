@@ -2,6 +2,7 @@
 // (design/p1-briefs.md). Today's SELECTs from core/records.ts, routes/layouts.ts,
 // core/write.ts, core/revert.ts, routes/authors.ts and the link/wpm/comment
 // presence checks, moved verbatim. The row mappers stay in core/records.ts.
+import { foldName } from "../../core/names";
 import { rowToEvent, type Event, type EventDbRow } from "../../core/events";
 import {
   encodeCursor,
@@ -115,12 +116,12 @@ export async function readLayoutById(db: D1Database, id: string): Promise<Layout
 
 export function d1LayoutReadStore(db: D1Database): LayoutReadStore {
   async function byName(name: string): Promise<LayoutRow | null> {
-    // `name` is COLLATE NOCASE -- a plain `=` already compares
-    // case-insensitively. `deleted = 0` matters here, not just as a filter: a
+    // Compared on `name_fold` (migrations/0041, foldName: NFC + lowercase, every
+    // script), not on `name`. `deleted = 0` matters here, not just as a filter: a
     // tombstone keeps its literal name (LDB-P8) so a live record can share a
     // name string with a dead one; byName must see the live one and only the
     // live one.
-    const row = await db.prepare("SELECT * FROM layouts WHERE name = ? AND deleted = 0").bind(name).first<LayoutDbRow>();
+    const row = await db.prepare("SELECT * FROM layouts WHERE name_fold = ? AND deleted = 0").bind(foldName(name)).first<LayoutDbRow>();
     return row === null ? null : rowToLayout(row);
   }
 
@@ -130,7 +131,7 @@ export function d1LayoutReadStore(db: D1Database): LayoutReadStore {
   }
 
   async function byNameWithFormats(name: string): Promise<LayoutWithFormats | null> {
-    const { results } = await db.prepare(`${JOIN_SELECT} WHERE l.name = ? AND l.deleted = 0`).bind(name).all<JoinedRow>();
+    const { results } = await db.prepare(`${JOIN_SELECT} WHERE l.name_fold = ? AND l.deleted = 0`).bind(foldName(name)).all<JoinedRow>();
     return groupJoined(results);
   }
 
@@ -375,10 +376,10 @@ export function d1LayoutReadStore(db: D1Database): LayoutReadStore {
     async tombstoneLikers(name) {
       const { results } = await db
         .prepare(
-          `WITH t AS (SELECT id FROM layouts INDEXED BY layouts_tombstones_by_name WHERE name = ? AND deleted = 1 ORDER BY modified_at DESC, layout_rev DESC LIMIT 1)
+          `WITH t AS (SELECT id FROM layouts INDEXED BY layouts_tombstones_by_fold WHERE name_fold = ? AND deleted = 1 ORDER BY modified_at DESC, layout_rev DESC LIMIT 1)
        SELECT t.id AS tombstone_id, lk.user_id AS user_id FROM t LEFT JOIN likes lk ON lk.layout_id = t.id ORDER BY lk.user_id ASC`,
         )
-        .bind(name)
+        .bind(foldName(name))
         .all<{ tombstone_id: string; user_id: string | null }>();
       if (results.length === 0) return { tombstoneId: null, userIds: [] };
       const tombstoneId = results[0]!.tombstone_id;

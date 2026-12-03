@@ -101,6 +101,8 @@ export interface LayoutDbRow {
   // migrations/0040: absent from a row read by a statement that predates
   // the column (older fixtures, a restored old dump) -- read as null.
   author_modified_at?: string | null;
+  /** migrations/0041: foldName(name); written with every name. */
+  name_fold?: string | null;
   deleted: number;
   like_count: number;
   // H24: physically still on the `layouts` table (migrations/0015, a dead

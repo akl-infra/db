@@ -11,6 +11,7 @@
 //
 // The bounds are counts, never timings, and are stated against the result
 // size: a regression to "read the catalog" breaks them at any catalog size.
+import { foldName } from "../../src/core/names";
 import { beforeAll, describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import { seedUpstream100 } from "./support";
@@ -255,7 +256,7 @@ describe("[LDB-R20] a create's tombstone lookup reads only that name's tombstone
     const [a, b] = victims.results as [{ id: string; name: string }, { id: string; name: string }];
     // two tombstones of the same name (case differs: names are NOCASE), the newer one liked
     await db.prepare("UPDATE layouts SET deleted = 1, modified_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(a.id).run();
-    await db.prepare("UPDATE layouts SET deleted = 1, name = ?, modified_at = '2026-02-01T00:00:00.000Z' WHERE id = ?").bind(a.name.toUpperCase(), b.id).run();
+    await db.prepare("UPDATE layouts SET deleted = 1, name = ?, name_fold = lower(?), modified_at = '2026-02-01T00:00:00.000Z' WHERE id = ?").bind(a.name.toUpperCase(), a.name.toUpperCase(), b.id).run();
     await db.prepare("INSERT OR IGNORE INTO likes (layout_id, user_id, at, via) VALUES (?, '990000000000000777', '2026-02-02T00:00:00.000Z', 'discord')").bind(b.id).run();
     const live = await db.prepare("SELECT name FROM layouts WHERE deleted = 0 LIMIT 1").first<{ name: string }>();
     for (const name of [a.name, "no-such-layout-name", live!.name]) {
@@ -264,12 +265,12 @@ describe("[LDB-R20] a create's tombstone lookup reads only that name's tombstone
       const q = rec.seen.find((x) => x.sql.includes("deleted = 1"));
       if (q === undefined) throw new Error("tombstoneLikers() issued no statement");
       const { plan, rowsRead } = await costOf(q);
-      expect(plan, name).toContain("layouts_tombstones_by_name");
+      expect(plan, name).toContain("layouts_tombstones_by_fold");
       expect(plan, name).not.toMatch(/SCAN layouts/);
       expect(rowsRead, `${name}: ${plan}`).toBeLessThanOrEqual(2 * 2 + got.userIds.length + 2);
       const scan = await db
-        .prepare("SELECT id FROM layouts NOT INDEXED WHERE name = ? AND deleted = 1 ORDER BY modified_at DESC, layout_rev DESC LIMIT 1")
-        .bind(name)
+        .prepare("SELECT id FROM layouts NOT INDEXED WHERE name_fold = ? AND deleted = 1 ORDER BY modified_at DESC, layout_rev DESC LIMIT 1")
+        .bind(foldName(name))
         .first<{ id: string }>();
       expect(got.tombstoneId, name).toBe(scan?.id ?? null);
     }
