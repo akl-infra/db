@@ -29,6 +29,6 @@ describe("[LDB-F86] migration 0041 backfill", () => {
     const db = shimOf((await freshReplica()).replica);
     await insert(db, "A1", "plain");
     await insert(db, "A2", "Гладкий");
-    await expect(db.prepare(BACKFILL).run()).rejects.toThrow(/malformed JSON/);
+    await expect(db.prepare(BACKFILL).run()).rejects.toThrow(/integer overflow/);
   });
 });

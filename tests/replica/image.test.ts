@@ -1,5 +1,7 @@
 // [LDB-CV10] The cutover image (phase E): D1's whole database as ONE log entry of kind "image", always seq 1.
 // Memory log + memory object store, plus the real DynamoDB log code over an in-process fake DynamoDB.
+import fs from "node:fs";
+import path from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { bootReplica, bootReportOf } from "../../src/replica/boot";
@@ -17,6 +19,9 @@ import { zstdCompress } from "../../src/replica/zstd";
 import { createShimD1 } from "../../src/store/shim/d1";
 import { FakeDdb } from "./fake-ddb";
 import { FAST, churn, digestOf, replayFrom0, world } from "./support";
+
+/** The real migrations in the repo: these tests mean "all of them", so the count follows the directory. */
+const MIGRATION_FILES = fs.readdirSync(path.resolve(import.meta.dirname, "..", "..", "migrations")).filter((f) => f.endsWith(".sql")).sort();
 
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 const TABLES = { layouts: { count: 0, checksum: "0".repeat(64) } };
@@ -110,7 +115,7 @@ describe("the image entry (CV10)", () => {
     for (const head of [1, 5, w.log.length]) {
       await expect(w.log.append(head, { unitId: "U".repeat(26), kind: "image", stmts: [], hash: sha(raw), image: { key: "log/x.image.zst", bytes: 1, zbytes: 1, tables: {} } })).rejects.toThrow(/first entry/);
     }
-    expect(w.log.length).toBe(40);
+    expect(w.log.length).toBe(MIGRATION_FILES.length);
     // an image reference on a unit is refused, an image without a reference is refused
     const e = emptyStack();
     await expect(e.log.append(0, { unitId: "A".repeat(26), kind: "unit", stmts: [], hash: "x", image: { key: "k", bytes: 1, zbytes: 1, tables: {} } })).rejects.toThrow(/carries an image reference/);
