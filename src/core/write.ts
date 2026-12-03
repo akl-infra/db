@@ -42,7 +42,7 @@ import {
   type CommitResult,
   type EventDbRow,
 } from "./events";
-import { checkName } from "./names";
+import { checkName, normalizeName } from "./names";
 import {
   byRefWithFormats,
   fullWire,
@@ -278,6 +278,7 @@ export interface LayoutOnlyOutcome {
 // `via: "name_inherited"`.
 export async function createLayout(env: Bindings, now: Clock, actor: Actor, body: CreateBody, version: string | null): Promise<WriteOutcome> {
   const store = toStore(env.DB);
+  body = { ...body, name: normalizeName(body.name) }; // NFC before check and store (LDB-N2)
   const nameCheck = checkName(body.name);
   if (!nameCheck.ok) throw invalidName(body.name, nameCheck.message);
   const { module } = validatePayload(body.format, body.payload);
@@ -480,6 +481,7 @@ function runEdit(format: string, verb: FormatEditField, edit: ((p: any, arg: any
 // PATCH {name}: layout scope only.
 export async function renameLayout(env: Bindings, now: Clock, actor: Actor, ref: string, name: string, ifMatchHeader: IfMatch, version: string | null): Promise<LayoutOnlyOutcome> {
   const store = toStore(env.DB);
+  name = normalizeName(name); // NFC before check and store (LDB-N2)
   const nameCheck = checkName(name);
   if (!nameCheck.ok) throw invalidName(name, nameCheck.message);
   requireScopedIfMatch(ifMatchHeader, "layout"); // MF-11: before any read
@@ -739,10 +741,11 @@ export async function restoreLayout(env: Bindings, now: Clock, actor: Actor, ref
 
     let name = lwf.layout.name;
     let renamedFrom: string | undefined;
-    if (body.name !== undefined && body.name !== lwf.layout.name) {
-      const nameCheck = checkName(body.name);
-      if (!nameCheck.ok) throw invalidName(body.name, nameCheck.message);
-      name = body.name;
+    const wanted = body.name === undefined ? undefined : normalizeName(body.name); // LDB-N2
+    if (wanted !== undefined && wanted !== lwf.layout.name) {
+      const nameCheck = checkName(wanted);
+      if (!nameCheck.ok) throw invalidName(wanted, nameCheck.message);
+      name = wanted;
       renamedFrom = lwf.layout.name;
     }
 

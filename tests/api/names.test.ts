@@ -127,3 +127,19 @@ describe("[LDB-I5] imported names outside NAME_SET' survive a PUT untouched", ()
     }
   });
 });
+
+describe("[LDB-F86] names in any script at the API", () => {
+  it("[LDB-F86] POST stores NFC in the typed case; a decomposed or other-case spelling is name_taken; rename NFC-normalizes", async () => {
+    const headers = ownerHeaders("tok-unicode-names");
+    const first = await postLayout("Гладкий", headers); // decomposed й
+    expect(first.status).toBe(201);
+    const made = await first.json<{ id: string; name: string }>();
+    expect(made.name).toBe("Гладкий"); // NFC, case kept
+    expect((await postLayout("гладкий", headers)).status).toBe(409);
+    expect((await postLayout("ГЛАДКИЙ", headers)).status).toBe(409);
+    expect((await postLayout("ab​c", headers)).status).toBe(400);
+    const res = await writeFetch(`/v1/layouts/${made.id}`, "PATCH", { ...headers, "If-Match": `"layout:1"` }, { name: "Ровный" });
+    expect(res.status).toBe(200);
+    expect((await res.json<{ name: string }>()).name).toBe("Ровный");
+  });
+});
