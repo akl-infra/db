@@ -105,6 +105,9 @@ export function d1DumpStore(db: D1Database): DumpStore {
         // [LDB-D10] the name columns; `updated_at` is never dumped
         pageBySingleKey<DiscordUserDbRow>(db, "discord_users", "id", "id, username, global_name"),
       ]);
+      // migrations/0041: `name_fold` is derived from `name` (restore recomputes it), so the dump
+      // never carries it: the dump format, the frozen seed and every consumer stay byte-identical.
+      for (const r of records) delete r.name_fold;
       return { records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users };
     },
 

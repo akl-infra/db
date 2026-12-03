@@ -8,19 +8,21 @@
 -- `lower(name)` equals foldName(name) ONLY while every stored name is ASCII.
 -- That held when this was written (db-backup snapshot 2026-12-02: 0 of 5,185
 -- names with a non-ASCII byte; no writer could store one before this change).
--- The backfill below makes the migration FAIL (json() of malformed text
--- raises "malformed JSON") rather than write a wrong fold if any name (live,
--- tombstone or imported) has a multi-byte character: length(CAST(name AS
--- BLOB)) counts bytes, length(name) counts characters, equal only for ASCII.
+-- The backfill below makes the migration FAIL (abs() of the smallest integer
+-- raises "integer overflow"; deliberately no json_*(), which the shim lint
+-- LDB-SH9 reserves for data migrations) rather than write a wrong fold if any
+-- name (live, tombstone or imported) has a multi-byte character:
+-- length(CAST(name AS BLOB)) counts bytes, length(name) counts characters,
+-- equal only for ASCII.
 -- (No guard table: migrations stay free of DROP TABLE, LDB-G15.)
 ALTER TABLE layouts ADD COLUMN name_fold TEXT NULL;
 UPDATE layouts SET name_fold = CASE
-  WHEN length(CAST(name AS BLOB)) <> length(name) THEN json('migration 0041 refuses: a layout name is not ASCII')
+  WHEN length(CAST(name AS BLOB)) <> length(name) THEN abs(-9223372036854775807 - 1)
   ELSE lower(name) END;
 
 -- Uniqueness moves to the fold. `layouts_name_live` stays (same name) as a
--- plain NOCASE-ordered (name, id) index, as it is no longer unique: the list's `ORDER BY name COLLATE NOCASE`
--- walks it (tests/api/list-plan.test.ts).
+-- plain NOCASE-ordered (name, id) index, as it is no longer unique: the
+-- list's `ORDER BY name COLLATE NOCASE` walks it (tests/api/list-plan.test.ts).
 DROP INDEX layouts_name_live;
 CREATE INDEX layouts_name_live ON layouts(name, id) WHERE deleted = 0;
 CREATE UNIQUE INDEX layouts_name_fold_live ON layouts(name_fold) WHERE deleted = 0;
