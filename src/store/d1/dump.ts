@@ -215,6 +215,7 @@ export function restoreSql(dump: Dump): string[] {
       [
         "id",
         "name",
+        "name_fold",
         "owner",
         "n",
         "layout_rev",
@@ -234,6 +235,8 @@ export function restoreSql(dump: Dump): string[] {
       dump.records.map((r) => ({
         id: r.id,
         name: r.name,
+        // migrations/0041: always recomputed from the name, whatever a dump carries.
+        name_fold: r.name.normalize("NFC").toLowerCase(), // = core/names foldName (this file keeps type-only imports; a test pins the two together)
         owner: r.owner,
         n: r.n,
         layout_rev: r.layout_rev,

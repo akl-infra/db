@@ -122,9 +122,9 @@ describe("D1 error text", () => {
   it("[LDB-SH2] the messages akldb matches on appear for the real constraints (layouts.name, layout_revs, likes, nonces, discord interactions)", async () => {
     const t = "2026-11-02T00:00:00Z";
     const layout = (id: string, name: string) =>
-      db.prepare("INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at) VALUES (?, ?, 'o', 1, 1, ?, ?)").bind(id, name, t, t).run();
+      db.prepare("INSERT INTO layouts (id, name, name_fold, owner, n, layout_rev, created_at, modified_at) VALUES (?, ?, ?, 'o', 1, 1, ?, ?)").bind(id, name, name.toLowerCase(), t, t).run();
     await layout("L1", "Alpha");
-    expect((await failure(layout("L2", "alpha"))).message).toMatch(/UNIQUE constraint failed: layouts\.name/); // COLLATE NOCASE, live-unique
+    expect((await failure(layout("L2", "alpha"))).message).toMatch(/UNIQUE constraint failed: layouts\.name/); // live-unique on name_fold (matches layouts.name_fold)
     await db.prepare("INSERT INTO likes (layout_id, user_id, at, via) VALUES ('L1', 'u', ?, 'x')").bind(t).run();
     expect((await failure(db.prepare("INSERT INTO likes (layout_id, user_id, at, via) VALUES ('L1', 'u', ?, 'x')").bind(t).run())).message).toMatch(/UNIQUE constraint failed: likes\./);
     await db.prepare("INSERT INTO nonces (client_id, nonce, at) VALUES ('c', 'n', ?)").bind(t).run();

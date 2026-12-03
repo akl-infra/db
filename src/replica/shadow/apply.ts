@@ -22,6 +22,7 @@
 // apart); a format event whose payload is unavailable or does not belong to the event; a feed that skips a seq; and any
 // event that contradicts this database (a like of a layout it does not have, an unlike of a like it does not have).
 import { canonical } from "../../core/canonical";
+import { foldName } from "../../core/names";
 
 export const FEED_TABLES = ["events", "layouts", "layout_formats", "layout_revs", "likes"] as const;
 export const STATE_TABLES = ["authors", "admins", "clients", "bans", "import_state", "import_map", "link_submissions", "wpm_submissions", "layout_comments", "comment_likes", "discord_users"] as const;
@@ -230,16 +231,16 @@ function writeStatements(db: D1Database, ev: FeedEvent, payload: unknown): D1Pre
     stmts.push(
       db
         .prepare(
-          `INSERT INTO layouts (id, name, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
-           VALUES (?, ?, ?, COALESCE((SELECT n FROM layouts WHERE id = ?), 0) + 1, ?, ?, ?, ?, ?, (SELECT COUNT(*) FROM likes WHERE layout_id = ?), NULL, ?, ?, ?, ?, ?)
+          `INSERT INTO layouts (id, name, name_fold, owner, n, layout_rev, created_at, modified_at, author_modified_at, deleted, like_count, link, upstream_source, upstream_id, upstream_state, source_client, source_version)
+           VALUES (?, ?, ?, ?, COALESCE((SELECT n FROM layouts WHERE id = ?), 0) + 1, ?, ?, ?, ?, ?, (SELECT COUNT(*) FROM likes WHERE layout_id = ?), NULL, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
-             name = excluded.name, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
+             name = excluded.name, name_fold = excluded.name_fold, owner = excluded.owner, n = excluded.n, layout_rev = excluded.layout_rev,
              created_at = excluded.created_at, modified_at = excluded.modified_at, author_modified_at = excluded.author_modified_at, deleted = excluded.deleted,
              like_count = (SELECT COUNT(*) FROM likes WHERE layout_id = excluded.id),
              upstream_source = excluded.upstream_source, upstream_id = excluded.upstream_id, upstream_state = excluded.upstream_state,
              source_client = excluded.source_client, source_version = excluded.source_version`,
         )
-        .bind(id, after.name, after.owner, id, after.layout_rev, after.created_at, after.modified_at, after.author_modified_at ?? null, after.deleted ? 1 : 0, id, after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null, sc, sv),
+        .bind(id, after.name, foldName(after.name), after.owner, id, after.layout_rev, after.created_at, after.modified_at, after.author_modified_at ?? null, after.deleted ? 1 : 0, id, after.upstream?.source ?? null, after.upstream?.id ?? null, after.upstream?.state ?? null, sc, sv),
     );
     return stmts;
   }

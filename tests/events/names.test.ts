@@ -98,3 +98,32 @@ describe("name uniqueness", () => {
     expect(updated.layout_rev).toBe(a.layout_rev + 1);
   });
 });
+
+describe("[LDB-F85] names in any script: identity is the fold", () => {
+  it("[LDB-F85] 'Гладкий' then 'гладкий' is name_taken; lookup by either case finds the one stored in its typed case", async () => {
+    const made = await create("Гладкий");
+    await expect(create("гладкий")).rejects.toMatchObject({ status: 409, body: { error: "name_taken" } });
+    const byLower = await store.layouts.byName("гладкий");
+    const byUpper = await store.layouts.byName("ГЛАДКИЙ");
+    expect(byLower?.id).toBe(made.layout.id);
+    expect(byUpper?.id).toBe(made.layout.id);
+    expect(byLower?.name).toBe("Гладкий"); // case kept
+  });
+
+  it("[LDB-F85] renaming a layout to a case variant of itself works, like ASCII", async () => {
+    const made = await create("Ровный");
+    const row = (await readById(store, made.layout.id))!;
+    await layoutScope(row, "renamed", "ровный", false);
+    expect((await readById(store, made.layout.id))!.name).toBe("ровный");
+    expect((await store.layouts.byName("РОВНЫЙ"))?.id).toBe(made.layout.id);
+  });
+
+  it("[LDB-F85] a deleted name is free again in any case, and the tombstone is found by fold", async () => {
+    const made = await create("Тихий");
+    await layoutScope((await readById(store, made.layout.id))!, "deleted", "Тихий", true);
+    expect(await store.layouts.byName("тихий")).toBeNull();
+    const t = await store.layouts.tombstoneLikers("ТИХИЙ");
+    expect(t.tombstoneId).toBe(made.layout.id);
+    await create("тихий");
+  });
+});
