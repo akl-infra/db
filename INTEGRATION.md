@@ -105,7 +105,7 @@ is the event-log head, `revision` that event's timestamp);
 every live record with its translated payload and sorted `likes` — the
 sync route a mirror uses (§6) — a held record there carries `held: true`
 and no `payload` rather than erroring the whole response; `{ref}` in a path
-is an id (ULID) or a name, case-insensitive (a ULID-shaped ref is tried as
+is an id (ULID) or a name, case-insensitive in every script (a ULID-shaped ref is tried as
 an id first) — an unknown ref is `404 not_found` (never a 200 with an
 empty body), and a tombstoned name is `404` by name, `200` by id,
 restorable (§4).
@@ -289,7 +289,8 @@ sequence.
 
 **Other write errors:**
 
-- `409 name_taken` — names are unique case-insensitively; `holder: { id,
+- `400 invalid_name` — a name is 3–64 characters (code points) of letters, combining marks and digits of any script plus `_'()-:~`; it cannot start with `_`, look like a layout id, or contain whitespace, symbols, emoji or invisible/format characters (zero-width, bidi controls). It is NFC-normalized and stored in the case typed (`Гладкий` stays `Гладкий`).
+- `409 name_taken` — names are unique case-insensitively in every script (`Гладкий` and `гладкий` are one name; so are `й` as one code point and as `и`+U+0306, by NFC); `holder: { id,
   owner }` says whether it's your own record under a different id or a
   stranger's. `curl -sX POST …/v1/layouts -d '{"name":"graphite", …}' <signed>`
   → `409 {"error":"name_taken","holder":{"id":"01M23DDW…","owner":"130544188818194432"}}`
