@@ -245,7 +245,9 @@ describe("each step's precondition stops the run with a clear message (CV11)", (
     w.d1().exec("DELETE FROM d1_migrations WHERE name = (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1)");
     w.d1().exec("DROP TABLE discord_deny_modals");
     const r = await w.cutover(["--execute", "--from", "export"]);
-    await fails(r, /failed its sanity checks: .*tables_present: missing: discord_deny_modals.*d1_migrations_complete: .*pending \[0040_author_modified_at\.sql\]/s, "load");
+    // the newest migration is the one the test just deleted from d1_migrations, whichever it is today
+    const newest = fs.readdirSync(path.resolve(import.meta.dirname, "..", "..", "migrations")).filter((f) => f.endsWith(".sql")).sort().at(-1)!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    await fails(r, new RegExp(`failed its sanity checks: .*tables_present: missing: discord_deny_modals.*d1_migrations_complete: .*pending \\[${newest}\\]`, "s"), "load");
     // --allow-pending forgives only the migrations, never the table
     const lenient = await w.cutover(["--execute", "--from", "load", "--allow-pending"]);
     expect(text(lenient)).toMatch(/tables_present: missing: discord_deny_modals/);

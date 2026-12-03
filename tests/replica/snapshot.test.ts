@@ -1,6 +1,8 @@
 // Snapshots and boot (design A phase B): RP1 (a snapshot is an image at one seq with a checksum; the pointer moves only
 // after the upload verifies, and only upward) and RP2 (boot verifies, replays the tail to HEAD, falls back loudly, and
 // serves nothing before that). Memory log, memory object store, no AWS.
+import fs from "node:fs";
+import path from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { bootReplica, bootReportOf } from "../../src/replica/boot";
@@ -11,6 +13,9 @@ import { writeDaily } from "../../src/replica/retention";
 import { MemorySnapshotState, ROLLING_SLOTS, readSnapshot, rollingKey, snapshotDue, writeSnapshot, type SnapRef } from "../../src/replica/snapshot";
 import { zstdCompress } from "../../src/replica/zstd";
 import { FAST, churn, digestOf, replayFrom0, world } from "./support";
+
+/** The real migrations in the repo: these tests mean "all of them", so the count follows the directory. */
+const MIGRATION_FILES = fs.readdirSync(path.resolve(import.meta.dirname, "..", "..", "migrations")).filter((f) => f.endsWith(".sql")).sort();
 
 const sha = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 
@@ -27,8 +32,8 @@ describe("snapshot writer (RP1)", () => {
     expect(sha(raw)).toBe(ref.sha256);
     expect(raw.byteLength).toBe(ref.size);
     const obj = w.objects.peek(ref.key)!;
-    expect(obj.meta).toMatchObject({ sha256: ref.sha256, size: String(ref.size), seq: String(ref.seq), "migration-count": "40" });
-    expect(ref.migrations).toHaveLength(40);
+    expect(obj.meta).toMatchObject({ sha256: ref.sha256, size: String(ref.size), seq: String(ref.seq), "migration-count": String(MIGRATION_FILES.length) });
+    expect(ref.migrations).toHaveLength(MIGRATION_FILES.length);
     expect(ref.migrations[0]).toMatch(/^0001_/);
     const rebuilt = await replayFrom0(w.log, ref.seq);
     expect(digestOf(Replica.fromSnapshot(w.log, raw, ref.seq, FAST))).toBe(digestOf(rebuilt));

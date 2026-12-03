@@ -1507,7 +1507,7 @@ describe("[LDB-CMT16] GET /v1/me/comments lists the caller's own slots across la
     const commentRows: Record<string, unknown>[] = [];
     for (let i = 0; i < 500; i++) {
       const lid = ulid();
-      layoutRows.push(Object.fromEntries(columns.map((col) => [col, col === "id" ? lid : col === "name" ? `bulk-me-${i}-${lid}` : template[col]])));
+      layoutRows.push(Object.fromEntries(columns.map((col) => [col, col === "id" ? lid : col === "name" ? `bulk-me-${i}-${lid}` : col === "name_fold" ? `bulk-me-${i}-${lid}`.toLowerCase() : template[col]])));
       commentRows.push({ id: ulid(), layout_id: lid, user_id: user, body: "old", via: "discord", submitted_at: "2026-01-01T00:00:00.000Z", status: "pending" });
     }
     await testStore.insert("layouts", ...layoutRows);
