@@ -127,3 +127,21 @@ describe("[LDB-F85] names in any script: identity is the fold", () => {
     await create("тихий");
   });
 });
+
+describe("[LDB-F85] compatibility: odd names that exist only through import stay reachable", () => {
+  it("[LDB-F85] a stored name with emoji, a space or a non-NFC form is found by its exact string and by its case variant", async () => {
+    for (const name of ["rolll<:SkullCat:123>", "has space-1", "smile😀-1", "éclair-1"]) {
+      const made = await create(name); // commitWrite never runs checkName: the importer's path
+      expect((await store.layouts.byName(name))?.id, name).toBe(made.layout.id);
+      expect((await store.layouts.byName(name.toUpperCase()))?.id, name).toBe(made.layout.id);
+      expect((await readById(store, made.layout.id))!.name).toBe(name); // stored verbatim, never re-cased or re-normalized
+    }
+  });
+
+  it("[LDB-F85] ASCII: case-insensitive clash, lookup in any case, and the stored case, exactly as before", async () => {
+    const made = await create("Graphite-Compat");
+    await expect(create("GRAPHITE-COMPAT")).rejects.toMatchObject({ status: 409, body: { error: "name_taken" } });
+    expect((await store.layouts.byName("graphite-compat"))?.id).toBe(made.layout.id);
+    expect((await store.layouts.byName("GRAPHITE-COMPAT"))?.name).toBe("Graphite-Compat");
+  });
+});
