@@ -586,8 +586,13 @@ function validateAlts(alts: Alt[] | undefined): ErrBody | null {
 // design/alts/07-format.md: `combos[].keys` is exactly two DISTINCT layout
 // chars (charMap, no uniqueness requirement -- same as an alt's `key`); no
 // duplicate unordered `keys` pair across the whole array; `output` is 1-2
-// code points; no duplicate `output` across the whole array. Output chars
-// need not be keys (nothing checks them against `keys` at all).
+// code points; no duplicate `output` across the whole array but a shift label
+// (`SHARED_COMBO_OUTPUTS`, API 1.45). Output chars need not be keys (nothing
+// checks them against `keys` at all).
+// API 1.45 (LDB-B5043): the combo outputs several combos may share -- the shift labels ⇧ and ⇪ (a layout that types Shift with two
+// combos, one per hand; docs/decisions/22-spark-spec.md section 5b). Every other output stays one combo's.
+export const SHARED_COMBO_OUTPUTS: ReadonlySet<string> = new Set(["\u21e7", "\u21ea"]);
+
 function validateCombos(combos: Combo[] | undefined, keys: Record<string, Position>): ErrBody | null {
   if (combos === undefined) return null;
   const seenPairs = new Set<string>();
@@ -612,7 +617,8 @@ function validateCombos(combos: Combo[] | undefined, keys: Record<string, Positi
     if (outCps.length < 1 || outCps.length > 2) {
       return { error: "invalid_payload", message: `combos[].output must be 1-2 code points, got ${JSON.stringify(combo.output)}`, path: `${base}/output` };
     }
-    if (seenOutputs.has(combo.output)) {
+    // (API 1.45, LDB-B5043: a shift label may be several combos' output -- Shift typed by two combos, one per hand)
+    if (seenOutputs.has(combo.output) && !SHARED_COMBO_OUTPUTS.has(combo.output)) {
       return { error: "invalid_payload", message: `duplicate combos[].output ${JSON.stringify(combo.output)}`, path: `${base}/output` };
     }
     seenOutputs.add(combo.output);

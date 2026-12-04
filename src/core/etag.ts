@@ -271,7 +271,9 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   shift: `keys` entries {key, for?} naming the shift keys, optional `pairs` overrides), plus the PATCH
 //   edit `shift` (`setShift`). Stored as written; `?format=mana2/1` drops it (no mana2 idiom, like `alts`).
 //   No envelope flag, no migration; every payload valid before stays valid and reads the same.
-export const WIRE_VERSION = 44;
+// 45 (2026-12-04, LDB-B5043): spark/1's `combos[].output` may repeat when it is a shift label (`⇧`/`⇪`: Shift typed by two
+//   combos, one per hand). Validation only: no shape, field or route change; every payload valid before stays valid and reads the same.
+export const WIRE_VERSION = 45;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

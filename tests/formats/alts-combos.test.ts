@@ -282,6 +282,33 @@ describe("[LDB-F44] spark/1 combos", () => {
     });
   });
 
+  it("[LDB-B5043] a shift label (⇧, ⇪) may be several combos' output: Shift typed by two combos, one per hand (API 1.45)", () => {
+    for (const label of ["\u21e7", "\u21ea"]) {
+      const r = spark1.validate(payloadWith({ combos: [{ keys: ["g", "s"], output: label }, { keys: ["e", "n"], output: label }] }));
+      expect(r.ok).toBe(true);
+    }
+  });
+
+  it("[LDB-B5044] a shift output repeats, a key pair still may not; and any other repeated output is still refused", () => {
+    expect(
+      refusal({
+        combos: [
+          { keys: ["g", "s"], output: "\u21e7" },
+          { keys: ["s", "g"], output: "\u21e7" },
+        ],
+      }),
+    ).toEqual({
+      message: `combos entries collide on the same pair of keys ("s", "g")`,
+      path: "/combos/1/keys",
+    });
+    for (const output of ["x", "\u21e7\u21e7", "\u21e7x"]) {
+      expect(refusal({ combos: [{ keys: ["g", "s"], output }, { keys: ["e", "n"], output }] })).toEqual({
+        message: `duplicate combos[].output ${JSON.stringify(output)}`,
+        path: "/combos/1/output",
+      });
+    }
+  });
+
   it("[LDB-F44] output chars need not be keys", () => {
     expect(spark1.validate(payloadWith({ combos: [{ keys: ["g", "s"], output: "zz" }] })).ok).toBe(true);
   });
