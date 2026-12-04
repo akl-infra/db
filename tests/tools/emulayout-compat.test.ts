@@ -59,6 +59,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
       "three shift entries (1.44)": has((p) => p.shift?.keys?.length === 3),
       "shift char on two board keys (1.44)": has((p) => p.shift?.keys?.some((s: any) => p.keys.filter((k: any) => k.char === s.key).length === 2)),
       "shift char on no board key (1.44)": has((p) => p.shift?.keys?.some((s: any) => !p.keys.some((k: any) => k.char === s.key))),
+      "two combos sharing a shift output (1.45)": has((p) => { const o = (p.combos ?? []).map((c: any) => c.output).filter((x: string) => x === "\u21e7" || x === "\u21ea"); return new Set(o).size < o.length; }),
       "row 4": has((p) => p.keys.some((k: any) => k.row === 4)),
       "free key (no char)": has((p) => p.keys.some((k: any) => k.char === undefined)),
       "duplicate char": has((p) => { const c = p.keys.map((k: any) => k.char).filter(Boolean); return new Set(c).size < c.length; }),
