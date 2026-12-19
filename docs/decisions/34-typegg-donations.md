@@ -98,7 +98,7 @@ deletes them after a day. `typegg_trash` is operational, like
 the source ran on), and a restore KEEPS it -- the deletes still have to
 happen.
 
-### Restores (migrations/0044)
+### Restores (migrations/0044, 0045)
 
 A restore is many batches (chunks of 100 statements), so it is not atomic,
 and it may restore an OLDER dump. Three things keep it from losing or
@@ -111,39 +111,57 @@ resurrecting donor data:
   that died midway, nor the days after one (time to copy files back or
   restore again) ever sees the sweep run against a half-restored or older
   table. While the marker is set the drain deletes only the pending files of
-  WITHDRAWN donations (a withdrawal of that user at or after that donation
-  id: no restore brings it back, so a donor's take-back is never delayed);
-  every other pending row waits, because during a restore "not current"
-  proves nothing (the table is empty or older) and the restore may bring the
-  donation back -- a donation an older dump still names, or an ambiguous
+  RETIRED donations (replaced or withdrawn: no restore brings one back, so a
+  donor's take-back is never delayed); every other pending row waits,
+  because during a restore "not current" proves nothing (the table is empty
+  or older) and the restore may bring the donation back -- an ambiguous
   commit that landed. The reconcile reads the marker before the drain and
   again after each row's current-row check (a restore writes it before it
   deletes a row), and a commit's inline delete of the replaced donation's
-  files is skipped while it is set (they stay pending for the reconcile).
-- Every withdrawal is recorded (`typegg_withdrawals`: donation id, user,
-  when) in the withdraw's own batch, and kept by a restore. A
-  `BEFORE INSERT` trigger on `typegg_donations` skips (`RAISE(IGNORE)`) any
-  row whose donation id is not newer than a withdrawal recorded for the same
-  user, row by row inside each INSERT -- so restoring a dump written before
-  a donor withdrew never brings them back, even half-way. A re-donation
-  after a withdrawal has a newer id and is unaffected. The records are kept
-  indefinitely (a user id and a donation id each, no username).
-- The dump carries the withdrawals too (user id and donation id; never the
-  time), and a restore adds them to the kept ones BEFORE it inserts any
-  donation, so the trigger also holds on a FRESH database -- a disaster
-  rehost, where nothing was kept -- and for a dump whose donations were read
-  just before a withdrawal and its withdrawals just after (no event guards
-  that, LDB-ST2). `scripts/rehost.mjs` refuses a dump that carries donations
-  but no withdrawals (written before this) unless
-  `--accept-missing-withdrawals`. What no dump can hold is a withdrawal made
-  after the newest dump: a restore in place keeps it; a database lost with it
-  cannot.
-- The sweep never deletes a folder newer than its user's (restored) row, so
-  the files of donations made after an older dump stay in the bucket, held
-  with an alarm, until a person restores the newer state or deletes them by
-  hand. The older rows' own files are gone if they were replaced since
-  (their deletes ran at the time): those donors' downloads 404 until they
-  donate again.
+  files is skipped while it is set (they stay pending for the drain).
+- Every donation that stops being current is RETIRED (`typegg_retired`,
+  migrations/0045): the swap retires the replaced donation id and the
+  withdraw the withdrawn one, each in its own batch and only when the row
+  changed. A retired row is the donation id (a ULID) and nothing else -- no
+  user id, no reason, no time beyond the ULID's own -- so the table cannot
+  say who withdrew, or whether a donor withdrew or donated again. It is
+  kept by a restore. A `BEFORE INSERT` trigger on `typegg_donations` skips
+  (`RAISE(IGNORE)`) any row whose donation id is retired, row by row inside
+  each INSERT -- so restoring a dump written before a donor withdrew never
+  brings them back, even half-way, and restoring an older dump never brings
+  back a donation that was replaced since (its files are gone anyway). A
+  re-donation has a new id and is unaffected. The ids are kept indefinitely.
+- The dump carries the retired ids too, and a restore adds them to the kept
+  ones BEFORE it inserts any donation, so the trigger also holds on a FRESH
+  database -- a disaster rehost, where nothing was kept -- and for a dump
+  whose donations were read just before a withdrawal and its retired ids
+  just after (no event guards that, LDB-ST2). `scripts/rehost.mjs` refuses a
+  dump that carries donations but no retired ids (written before this)
+  unless `--accept-missing-retired`. What no dump can hold is a retirement
+  made after the newest dump: a restore in place keeps it; a database lost
+  with it cannot.
+- Why ids and not withdrawals: migrations/0044 first recorded withdrawals as
+  (donation id, user id, time) and dumped (user id, donation id). The dump
+  is ONE public artifact (LDB-MD8), so that published the TypeGG user id of
+  everyone who withdrew -- and a withdrawal must leave no public trace
+  naming the donor. 0045 replaced it before any release: 0044's withdrawals
+  became retired ids, its per-user trigger went, and `typegg_withdrawals`'
+  user ids and times were blanked in place (migrations stay additive,
+  LDB-G15, so the emptied table stays; nothing reads, writes or dumps it). A
+  dump written by the 0044 code still restores: its donation ids are taken
+  as retired, its user ids are stored nowhere. What the retired list cannot
+  hide is what any two public dumps already show: a donor named in an older
+  dump and absent from a newer one has withdrawn. Copies of the older dumps
+  (the db-backup repository commits every nightly dump to git) keep what
+  they held; a withdrawal removes the donor from every dump written after
+  it.
+- The sweep never deletes a folder newer than its user's (restored) row, or
+  one whose user has no row, so the files of donations made after an older
+  dump stay in the bucket, held with an alarm, until a person restores the
+  newer state or deletes them by hand. A donor whose dumped donation was
+  replaced since has no row after such a restore (the replaced id is
+  retired, and its files went with the replace) until the newer state is
+  restored or they donate again.
 
 Reads are public: `GET /v1/typegg/donations` (every current donation,
 newest first, ETag'd on `typegg_head.version`, which triggers move on every
@@ -195,12 +213,13 @@ typegg write and the file redirect answer `503 typegg_unavailable`.
 ## The dump
 
 `typegg_donations` joins the nightly dump (the metadata rows, whole) and its
-restore, and so does `typegg_withdrawals` (user id and donation id; see
-Restores). File bodies are never in the dump, and neither are upload rows. A
+restore, and so does `typegg_retired` (retired donation ids only, never a
+user id; see Restores). File bodies are never in the dump, and neither are upload rows. A
 restore onto another bucket keeps the rows, whose file links then 404 until
 the files are copied; a bundle of the files themselves is a later step.
 
 ## Invariants
 
-LDB-TG1..LDB-TG16 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
-`tests/platform/typegg-s3.test.ts` and `tests/infra/akldb.test.ts`.
+LDB-TG1..LDB-TG17 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
+`tests/platform/typegg-s3.test.ts`, `tests/infra/akldb.test.ts`,
+`tests/tools/rehost-guard.test.ts` and `tests/shim/migration-0045.test.ts`.
