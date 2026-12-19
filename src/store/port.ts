@@ -382,6 +382,12 @@ export interface TypeggStore {
    */
   withdraw(typeggUserId: string, donationId: string | null, trash: string[], nowIso: string): Promise<boolean>;
   /**
+   * strong, read. Whether a withdrawal is recorded for `typeggUserId` whose donation id is not older than `donationId`
+   * (the restore trigger's own test, migrations/0044): such a donation can never become current again, whatever is
+   * restored, so its files may be deleted even while a restore pauses the reconcile.
+   */
+  withdrawn(typeggUserId: string, donationId: string): Promise<boolean>;
+  /**
    * atomic. Record keys as pending deletes (a key already pending keeps its row). Here and in commit/withdraw, a key
    * under a CURRENT donation's folder (`donations/<user>/<donationId>/`) is never recorded.
    */
