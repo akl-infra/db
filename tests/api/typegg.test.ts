@@ -10,6 +10,8 @@ import { app } from "../../src/index";
 import { commitWrite, type CommitInput } from "../../src/core/events";
 import { buildDumpChecked } from "../../src/dump/write";
 import { restoreSql } from "../../src/store/d1/dump";
+import { STATE_TABLES } from "../../src/replica/shadow/apply";
+import { DUMP_TABLES } from "../../src/replica/shadow/checksum";
 import { MemoryTypeggObjects } from "../../src/platform/typegg";
 import { serviceCapFor, SERVICE_ROUTES } from "../../src/auth/service";
 import type { Bindings } from "../../src/env";
@@ -555,6 +557,9 @@ describe("the dump (TG10)", () => {
     expect(sql).toContain("DELETE FROM typegg_donations");
     expect(sql.filter((x) => x.startsWith("INSERT INTO typegg_donations")).join("\n")).toContain(row.donation_id);
     expect(sql.some((x) => x.startsWith("INSERT INTO typegg_uploads"))).toBe(false);
+    // the shadow follower resyncs it from the dump like every other state table
+    expect(STATE_TABLES).toContain("typegg_donations");
+    expect(DUMP_TABLES.typegg_donations).toEqual({ table: "typegg_donations", class: "state" });
   });
 });
 

@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/typegg/donations/conformance-nobody/raw"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "no donation by 'conformance-nobody'",
+      "ref": "conformance-nobody"
+    }
+  }
+}

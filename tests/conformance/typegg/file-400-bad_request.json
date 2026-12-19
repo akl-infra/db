@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/v1/typegg/donations/conformance/zip"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "unknown file kind 'zip' (expected raw or clean)",
+      "param": "kind"
+    }
+  }
+}

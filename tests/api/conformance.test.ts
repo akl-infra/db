@@ -889,6 +889,14 @@ const REQUIRED: Record<string, RequiredCase[]> = {
   // cmini importer that gate used to guard is gone for good, LDB-X2).
   "POST /v1/admin/relabel-magic-thumbs": [{ status: 200 }, ...A, { status: 403, code: ERROR_CODES.not_admin }, RL],
   "POST /v1/admin/layouts/dates": [{ status: 200 }, ...A, { status: 403, code: ERROR_CODES.not_admin }, RL],
+  // API 1.45 (docs/decisions/34-typegg-donations.md): the public reads, and the three service-lane writes as an
+  // unsigned caller or a Discord user meets them. Their 200/204/409/422/429/503 answers need a typegg:donate client
+  // signing without an actor and a bucket; tests/api/typegg.test.ts covers those (LDB-TG1..TG12).
+  "GET /v1/typegg/donations": [{ status: 200 }],
+  "GET /v1/typegg/donations/:username/:kind": [{ status: 400, code: ERROR_CODES.bad_request }, { status: 404, code: ERROR_CODES.not_found }],
+  "POST /v1/typegg/uploads": [{ status: 401, code: ERROR_CODES.unauthorized }, { status: 403, code: "missing_cap" }],
+  "POST /v1/typegg/donations": [{ status: 401, code: ERROR_CODES.unauthorized }, { status: 403, code: "missing_cap" }],
+  "DELETE /v1/typegg/donations/:typeggUserId": [{ status: 401, code: ERROR_CODES.unauthorized }, { status: 403, code: "missing_cap" }],
 };
 describe("conformance enumeration", () => {
   // `app.routes` also lists the two `app.use("/v1/*", ...)` middleware

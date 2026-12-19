@@ -28,6 +28,29 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.45 — TypeGG race-history donations
+
+Five additive routes (docs/decisions/34-typegg-donations.md; `docs/adoption.md` §9 has the rows):
+
+- `POST /v1/typegg/uploads` `{typeggUserId, files: [{kind: "raw"|"clean", bytes, sha256}]}` → 200
+  `{uploadId, expiresAt, puts: {raw: {url, headers}, clean?}}`: presigned S3 PUTs (15 minutes) that pin
+  `Content-Length` and `x-amz-checksum-sha256`; at most 512 MiB a file.
+- `POST /v1/typegg/donations` `{uploadId, typeggUserId, username, races, firstRaceAt, lastRaceAt, segments, cleanEngine?}`
+  → 200 with the donation record: every staged file is checked (size and SHA-256), every segment's layout revision
+  must exist (`422 unknown_layout_rev`), the user's ONE current donation is swapped in one transaction, and only then
+  are the previous donation's files deleted. A failed commit leaves the previous donation as it was.
+- `DELETE /v1/typegg/donations/:typeggUserId` → 204 (also when there is none): the row and its files.
+- `GET /v1/typegg/donations` (public, ETag'd) → `{donations: [{donationId, username, typeggUserId, races, firstRaceAt,
+  lastRaceAt, segments, files: {raw: {bytes, sha256}, clean?}, cleanEngine, createdAt}]}`, newest first.
+- `GET /v1/typegg/donations/:username/:kind` (public) → 302 to a 5-minute presigned download.
+
+The three writes take no Discord actor: only a registered client holding the new extra cap `typegg:donate`, signing
+with no `X-Akl-Actor` header (the signing string's actor line is empty), reaches them (`403 missing_cap` otherwise).
+Writes for one TypeGG user are limited to 20 an hour (`429 rate_limited`, `scope: "typegg_user"`). New error codes:
+`missing_cap`, `upload_expired`, `upload_mismatch`, `unknown_layout_rev`, `invalid_alts`, `donation_conflict`,
+`typegg_unavailable` (503, a host without the bucket). The dump gains `typegg_donations` (metadata rows, never a
+file body; absent from older dumps). No existing route, field or event changes.
+
 ## 1.44 — `shift`: one-shot shift
 
 `spark/1` gains one additive optional top-level field, `shift`:

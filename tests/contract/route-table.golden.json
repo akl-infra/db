@@ -11190,6 +11190,181 @@
     }
   },
   {
+    "id": "typegg/donations-401-unauthorized",
+    "method": "POST",
+    "route": "/v1/typegg/donations",
+    "auth": "service (typegg:donate)",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/donations-403-missing_cap",
+    "method": "POST",
+    "route": "/v1/typegg/donations",
+    "auth": "service (typegg:donate)",
+    "status": 403,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "cap": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/file-400-bad_request",
+    "method": "GET",
+    "route": "/v1/typegg/donations/:username/:kind",
+    "auth": "none",
+    "status": 400,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/file-404",
+    "method": "GET",
+    "route": "/v1/typegg/donations/:username/:kind",
+    "auth": "none",
+    "status": 404,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/list-200",
+    "method": "GET",
+    "route": "/v1/typegg/donations",
+    "auth": "none",
+    "status": 200,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "donations": {
+          "type": "array",
+          "item": null
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/uploads-401-unauthorized",
+    "method": "POST",
+    "route": "/v1/typegg/uploads",
+    "auth": "service (typegg:donate)",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/uploads-403-missing_cap",
+    "method": "POST",
+    "route": "/v1/typegg/uploads",
+    "auth": "service (typegg:donate)",
+    "status": 403,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "cap": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/withdraw-401-unauthorized",
+    "method": "DELETE",
+    "route": "/v1/typegg/donations/:typeggUserId",
+    "auth": "service (typegg:donate)",
+    "status": 401,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "typegg/withdraw-403-missing_cap",
+    "method": "DELETE",
+    "route": "/v1/typegg/donations/:typeggUserId",
+    "auth": "service (typegg:donate)",
+    "status": 403,
+    "shape": {
+      "type": "object",
+      "fields": {
+        "cap": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
     "id": "wpm/discord-message-401",
     "method": "PUT",
     "route": "/v1/wpm/submissions/:id/discord-message",

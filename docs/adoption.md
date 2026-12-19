@@ -950,6 +950,13 @@ it as generated, not hand-edited):
 | 409 | `review_conflict` | This review has changed or can no longer be reopened. Refresh the queue. | `reviewConflict(id)` |
 | 409 | `source_message_conflict` | this WPM submission already has an original Discord message | `sourceMessageConflict()` |
 | 503 | `read_only` | akldb is read-only for a moment (a planned switch); retry the write shortly | `readOnly()` |
+| 403 | `missing_cap` | this route needs a registered client holding the '${cap}' cap, signing without X-Akl-Actor | `missingCap(cap)` |
+| 503 | `typegg_unavailable` | TypeGG donation files are not available on this host | `typeggUnavailable()` |
+| 409 | `upload_expired` | upload '${uploadId}' has expired or was already committed | `uploadExpired(uploadId)` |
+| 409 | `upload_mismatch` | the staged files are not what the upload declared | `uploadMismatch(files)` |
+| 422 | `unknown_layout_rev` | a segment names a layout or revision that does not exist | `unknownLayoutRev(segments)` |
+| 422 | `invalid_alts` | *(caller-supplied -- this function's own `message` parameter)* | `invalidAlts(segment, message)` |
+| 409 | `donation_conflict` | the donation of TypeGG user '${typeggUserId}' changed while this request ran; try again | `donationConflict(typeggUserId)` |
 
 **Three more codes exist in the *format* layer**, not in the table above
 because they come from a format module's own `validate()`, not one of
@@ -1175,8 +1182,10 @@ itself ever needs a second major.
 One row per public route, method and path exactly as the router defines
 them (`src/index.ts` + `src/routes/*.ts`; a `:param` segment is a
 path parameter, not literal text). `auth`: `none` (no header needed),
-`user` (Discord bearer or client lane, §1), `client` (client lane only —
-none of today's routes require this), `admin` (either lane, but the
+`user` (Discord bearer or client lane, §1), `client` (client lane only),
+`service (typegg:donate)` (a registered client holding that cap, signing with
+no `X-Akl-Actor` header and an empty actor line — API 1.45's TypeGG donation
+writes, docs/decisions/34-typegg-donations.md), `admin` (either lane, but the
 resolved actor must be an admin). This table is machine-checked against the
 live router (`tests/tools/docs-site.test.ts`'s `LDB-G10`) — it cannot
 silently drift from what `src/index.ts` actually registers.
@@ -1205,6 +1214,11 @@ silently drift from what `src/index.ts` actually registers.
 | PUT | `/v1/wpm/submissions/:id/discord-message` | user (submitter or admin) | `{guild_id, channel_id, message_id}` | 200 (`{source_message_url}`) | `bad_request`, `not_found`, `source_message_conflict`, lane errors |
 | GET | `/v1/wpm/submissions/:id` | user (typist, submitter or admin) | — | 200 (`{submission}`) | `not_found`, lane errors |
 | POST | `/v1/wpm` | user | `{layout, wpm, proof}` | 202 (queued, admins too) | `bad_request`, `invalid_wpm`, `invalid_proof`, `not_found`, lane errors |
+| POST | `/v1/typegg/uploads` | service (typegg:donate) | `{typeggUserId, files: [{kind: "raw" or "clean", bytes, sha256}]}` (`raw` required, each kind once, 1..536870912 bytes) | 200 (`{uploadId, expiresAt, puts: {raw: {url, headers}, clean?}}`; PUT each file to its URL with exactly those headers within 15 minutes) | `bad_request`, `missing_cap`, `rate_limited`, `typegg_unavailable`, lane errors |
+| POST | `/v1/typegg/donations` | service (typegg:donate) | `{uploadId, typeggUserId, username, races, firstRaceAt, lastRaceAt, segments: [{layoutId, layoutRev, from, to, board, altsMode, alts?}], cleanEngine?}` | 200 (the donation record, as in the list) | `bad_request`, `missing_cap`, `upload_expired`, `upload_mismatch`, `unknown_layout_rev`, `invalid_alts`, `donation_conflict`, `rate_limited`, `typegg_unavailable`, lane errors |
+| DELETE | `/v1/typegg/donations/:typeggUserId` | service (typegg:donate) | — | 204 (also when there is none) | `bad_request`, `missing_cap`, `donation_conflict`, `rate_limited`, `typegg_unavailable`, lane errors |
+| GET | `/v1/typegg/donations` | none | — | 200 (`{donations}`, newest first; ETag) | — |
+| GET | `/v1/typegg/donations/:username/:kind` | none | — (`kind`: `raw` or `clean`) | 302 (to a 5-minute presigned download) | `bad_request`, `not_found`, `typegg_unavailable` |
 | GET | `/v1/layouts/:ref/comments` | none | — (`?sort=`) | 200 (`{comments}`) | `bad_request`, `not_found` |
 | GET | `/v1/comment-counts` | none | — | 200 (`{counts}`; sparse positive counts of approved comments on live layouts) | — |
 | GET | `/v1/comments` | none | — (`?ids=<id>,...` 1..200 layout ids, `?sort=`) | 200 (`{layouts}`; each known layout's own listing, request order) | `bad_request` |

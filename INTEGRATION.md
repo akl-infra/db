@@ -466,6 +466,13 @@ real examples in §4.
 | 409 | `review_conflict` | This review has changed or can no longer be reopened. Refresh the queue. | `reviewConflict(id)` |
 | 409 | `source_message_conflict` | this WPM submission already has an original Discord message | `sourceMessageConflict()` |
 | 503 | `read_only` | akldb is read-only for a moment (a planned switch); retry the write shortly | `readOnly()` |
+| 403 | `missing_cap` | this route needs a registered client holding the '${cap}' cap, signing without X-Akl-Actor | `missingCap(cap)` |
+| 503 | `typegg_unavailable` | TypeGG donation files are not available on this host | `typeggUnavailable()` |
+| 409 | `upload_expired` | upload '${uploadId}' has expired or was already committed | `uploadExpired(uploadId)` |
+| 409 | `upload_mismatch` | the staged files are not what the upload declared | `uploadMismatch(files)` |
+| 422 | `unknown_layout_rev` | a segment names a layout or revision that does not exist | `unknownLayoutRev(segments)` |
+| 422 | `invalid_alts` | *(caller-supplied -- this function's own `message` parameter)* | `invalidAlts(segment, message)` |
+| 409 | `donation_conflict` | the donation of TypeGG user '${typeggUserId}' changed while this request ran; try again | `donationConflict(typeggUserId)` |
 <!-- END GENERATED ERROR TABLE -->
 
 Every route × status/code above has a frozen request/response fixture under

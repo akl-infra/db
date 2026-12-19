@@ -3,7 +3,7 @@
 // (docs/decisions/34-typegg-donations.md), each with the one cap it needs.
 // This list IS the exemption from a Discord actor: `requireActorOnWrites`
 // (auth/actor.ts) consults it and nothing else, and
-// tests/auth/typegg-service-lane.test.ts proves that no other live route
+// tests/api/typegg.test.ts (LDB-TG2) proves that no other live route
 // matches it. Exact method and full-path match; a path parameter is one
 // segment of the TypeGG user-id alphabet.
 import type { ServiceCap } from "./client";

@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/typegg/donations",
+    "bearer": "conformance-owner-token",
+    "body": {
+      "uploadId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "typeggUserId": "conformance_tg",
+      "username": "conformance",
+      "races": 1,
+      "firstRaceAt": null,
+      "lastRaceAt": null,
+      "segments": [
+        {
+          "layoutId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "layoutRev": 1,
+          "from": "2026-01-01",
+          "to": null,
+          "board": "ortho",
+          "altsMode": "none"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "missing_cap",
+      "message": "this route needs a registered client holding the 'typegg:donate' cap, signing without X-Akl-Actor",
+      "cap": "typegg:donate"
+    }
+  }
+}

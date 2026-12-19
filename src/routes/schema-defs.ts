@@ -226,7 +226,7 @@ export const wpmDiscordMessageSchema = {
   },
 } as const;
 
-// docs/decisions/34-typegg-donations.md (LDB-TG2): the TypeGG portal's two
+// docs/decisions/34-typegg-donations.md (LDB-TG3): the TypeGG portal's two
 // write bodies. The shapes are pinned here; what needs more than a shape
 // (unique kinds, `raw` present, dates in order, alts only for custom, the
 // layout revisions existing) is `core/typegg.ts`'s job.

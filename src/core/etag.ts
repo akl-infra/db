@@ -271,7 +271,13 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   shift: `keys` entries {key, for?} naming the shift keys, optional `pairs` overrides), plus the PATCH
 //   edit `shift` (`setShift`). Stored as written; `?format=mana2/1` drops it (no mana2 idiom, like `alts`).
 //   No envelope flag, no migration; every payload valid before stays valid and reads the same.
-export const WIRE_VERSION = 44;
+// 45 (2026-12-19, LDB-TG1..LDB-TG13, docs/decisions/34-typegg-donations.md): TypeGG race-history donations. New routes
+//   `POST /v1/typegg/uploads`, `POST /v1/typegg/donations`, `DELETE /v1/typegg/donations/:typeggUserId` (the service
+//   lane: a client holding the new extra cap `typegg:donate`, signing without X-Akl-Actor), and the public reads
+//   `GET /v1/typegg/donations` and `GET /v1/typegg/donations/:username/:kind` (302); the dump gains
+//   `typegg_donations` (metadata). New error codes missing_cap, upload_expired, upload_mismatch, unknown_layout_rev,
+//   invalid_alts, donation_conflict, typegg_unavailable; 429's `scope` gains "typegg_user". Additive (migrations/0042).
+export const WIRE_VERSION = 45;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

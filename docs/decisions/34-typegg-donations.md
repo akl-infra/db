@@ -1,0 +1,108 @@
+# 34 — TypeGG donations: race histories people give to the dataset
+
+*2026-12-19 · scope: akldb's HTTP API (five routes under `/v1/typegg/`),
+`migrations/0042_typegg_donations.sql`, a new extra client cap
+`typegg:donate`, the `typegg/` prefix of the data bucket, the dump. The
+portal that collects donations is NOT part of akldb: it runs as its own AWS
+stack with its code in its own repository, and is one registered client of
+this API. The contract between the two is the portal project's
+`CONTRACT.md`; this record is akldb's side of it.*
+
+## Decision
+
+A TypeGG user can donate their race history (TypeGG's own race JSON,
+keystrokes included) together with which layout, at which revision, they
+typed on over which dates. akldb stores the metadata and hands out the
+files; the files never pass through its API.
+
+- **One current donation per TypeGG user.** Donating again replaces it;
+  withdrawing deletes it (row and files). There is no history of earlier
+  donations.
+- **Published under the donor's TypeGG username, always.** The list and the
+  file links name the donor; the dataset is CC0 (the portal says so to the
+  donor; akldb only serves it).
+- **akldb gets this data read/write and the dump, nothing else.** No feed
+  event, no moderation, no Discord, no new job: a donation is not a layout
+  change, and every existing consumer of `/v1/changes` stays as it was.
+
+## The flow
+
+1. `POST /v1/typegg/uploads` `{typeggUserId, files: [{kind, bytes, sha256}]}`
+   records an upload row (private, never dumped) that expires in 15 minutes,
+   and answers one presigned S3 PUT per file under
+   `typegg/staging/<uploadId>/<kind>.ndjson.gz`. The URL signs
+   `Content-Length`, `Content-Type` and `x-amz-checksum-sha256`, so S3 itself
+   refuses any other length or bytes. A file is at most 512 MiB (a single
+   PUT; S3's limit for one is 5 GiB).
+2. The portal PUTs the files straight to S3.
+3. `POST /v1/typegg/donations` commits. In this order, and nothing is
+   written until all of it passed:
+   - the upload exists, is the same user's and has not expired
+     (`409 upload_expired`);
+   - the fields make sense (dates, `alts` only and always with `custom`,
+     `cleanEngine` only with a clean file; `400`);
+   - every segment's layout revision exists (`422 unknown_layout_rev`) and a
+     `custom` segment's alts validate on it (`422 invalid_alts`);
+   - every staged object has the declared size and SHA-256 (HeadObject in
+     checksum mode; `409 upload_mismatch`).
+
+   Then the files are copied to `typegg/donations/<user>/<donationId>/`, the
+   row is swapped in one conditional statement (the upload still valid and
+   the previous donation still the one read: else `409 donation_conflict`),
+   and only after the swap are the staged files and the previous donation's
+   files deleted. A failed copy deletes the partial copy and answers `503`;
+   a failed delete after the swap leaves an orphan no route can reach and an
+   `akldb-alarm: typegg-orphan:` line.
+4. `DELETE /v1/typegg/donations/:typeggUserId` deletes the row and the
+   user's pending upload rows, then the files. It is `204` whether or not
+   there was one.
+
+Reads are public: `GET /v1/typegg/donations` (every current donation,
+newest first, ETag'd on `typegg_head.version`, which triggers move on every
+insert, swap and delete) and `GET /v1/typegg/donations/:username/:kind`, a
+`302` to a 5-minute presigned GET of the newest donation under that name.
+
+## Who may write: the service lane
+
+The donor is a TypeGG user, not a Discord user, so these writes take no
+Discord actor. The portal is a registered client (Ed25519, `auth/client.ts`)
+holding the new EXTRA cap `typegg:donate`, and it signs these three requests
+with no `X-Akl-Actor` header (the signing string's actor line is empty). The
+signature, the timestamp window and the nonce work exactly as on the acting
+lane.
+
+`requireActorOnWrites` consults `auth/service.ts`'s `SERVICE_ROUTES` (the
+three routes, exact match) and nothing else: only a request to one of them
+with a client signature, no actor and no bearer takes the service lane.
+Everything else resolves an actor as before, and a typegg write reached that
+way is refused by the route (`403 missing_cap`): a Discord user, an admin, a
+client without the cap, or the portal signing as a person. The portal
+proves the donor's identity itself (TypeGG OAuth, on its own server); the
+cap is akldb's trust in the portal.
+
+Writes for one TypeGG user are limited to 20 an hour (`scope:
+"typegg_user"`), on top of the usual per-actor and per-client counters.
+
+## Storage
+
+The bucket is the existing data bucket, prefix `typegg/`. The Lambda role
+gains one statement, `TypeggObjects` (get, put and delete on exactly
+`typegg/staging/*` and `typegg/donations/*`); `snap/`, `dumps/` and `log/`
+keep their grants. Two lifecycle rules: uncommitted staged objects expire
+after a day, and noncurrent `typegg/` versions after a day (the bucket is
+versioned; a withdrawn donation should not linger as an old version for 35
+days). The object port (`platform/typegg.ts`) is separate from `BlobStore`,
+which stays `dumps/`-only; the Workers host has none, and there every
+typegg write and the file redirect answer `503 typegg_unavailable`.
+
+## The dump
+
+`typegg_donations` joins the nightly dump (the metadata rows, whole) and its
+restore. File bodies are never in the dump, and neither are upload rows. A
+restore onto another bucket keeps the rows, whose file links then 404 until
+the files are copied; a bundle of the files themselves is a later step.
+
+## Invariants
+
+LDB-TG1..LDB-TG13 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
+`tests/platform/typegg-s3.test.ts` and `tests/infra/akldb.test.ts`.

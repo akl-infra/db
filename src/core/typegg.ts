@@ -108,7 +108,7 @@ export function validateTypeggUserId(raw: string, param: string): string {
   return raw;
 }
 
-// --- pure validators (LDB-TG2) ---------------------------------------------------
+// --- pure validators (LDB-TG3) ---------------------------------------------------
 
 /** The upload's files: kinds unique, `raw` present; answered in kind order (raw, then clean). */
 export function validateUploadFiles(files: TypeggUploadBody["files"]): { kind: TypeggFileKind; bytes: number; sha256: string }[] {

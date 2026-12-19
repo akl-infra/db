@@ -224,7 +224,7 @@ export function parseWpmDiscordMessageBody(body: unknown): WpmDiscordMessageBody
   return checkBody(validateWpmDiscordMessage, body);
 }
 
-// docs/decisions/34-typegg-donations.md (LDB-TG2): the portal's two write bodies.
+// docs/decisions/34-typegg-donations.md (LDB-TG3): the portal's two write bodies.
 export interface TypeggUploadBody {
   typeggUserId: string;
   files: { kind: "raw" | "clean"; bytes: number; sha256: string }[];
