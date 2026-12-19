@@ -57,6 +57,8 @@ describe("template lint and guard (AX1)", () => {
       ["BlockPublicPolicy: true", "BlockPublicPolicy: false"],
       ["SSEAlgorithm: AES256", "SSEAlgorithm: aws:kms"],
       ["AllowedMethods: [GET, HEAD]", "AllowedMethods: [GET, PUT]"], // [LDB-TG18]
+      ['AllowedOrigins: ["*"]', 'AllowedOrigins: ["https://evil.example"]'], // [LDB-TG18]
+      ["            MaxAge: 3600\n", "            MaxAge: 3600\n            AllowedHeaders: ['*']\n"], // [LDB-TG18]
       ["    Condition: IsProd\n    Properties:\n      Budget:", "    Properties:\n      Budget:"],
       ["        Arn: !Ref LiveAlias\n        RoleArn: !GetAtt SchedulerRole.Arn\n        Input: '{\"akldb\":\"tick\"}'", "        Arn: !GetAtt ApiFunction.Arn\n        RoleArn: !GetAtt SchedulerRole.Arn\n        Input: '{\"akldb\":\"tick\"}'"],
     ];
