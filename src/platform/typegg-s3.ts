@@ -1,9 +1,11 @@
 // The S3 implementation of the TypeGG object port (platform/typegg.ts, LDB-TG13): presigned PUT and GET (SigV4 query
 // signing by aws4fetch's AwsV4Signer), HeadObject with checksum mode, CopyObject and DeleteObject, every one on a key
-// under `typegg/` that `assertTypeggKey` accepted first. The Lambda role may touch `typegg/staging/*` and
-// `typegg/donations/*` and nothing else with these calls (infra/akldb.yaml, Sid TypeggObjects). No AWS SDK.
+// under `typegg/` that `assertTypeggKey` accepted first (for the area that operation may touch), and ListObjectsV2 under
+// `typegg/donations/` only (the reconcile, LDB-TG14). The Lambda role may touch `typegg/staging/*` and
+// `typegg/donations/*` and nothing else with the object calls (infra/akldb.yaml, Sid TypeggObjects); the listing is the
+// bucket-wide `DataList` grant the role already had. No AWS SDK.
 import { AwsClient, AwsV4Signer } from "aws4fetch";
-import { assertTypeggKey, base64ToHex, hexToBase64, TYPEGG_CONTENT_TYPE, TYPEGG_PREFIX, type PresignedPut, type TypeggHead, type TypeggObjects } from "./typegg";
+import { assertTypeggKey, base64ToHex, DONATIONS_PREFIX, hexToBase64, TYPEGG_CONTENT_TYPE, TYPEGG_PREFIX, type PresignedPut, type TypeggHead, type TypeggListed, type TypeggObjects } from "./typegg";
 
 export interface TypeggS3Options {
   bucket: string;
@@ -22,6 +24,11 @@ export interface TypeggS3Options {
 
 /** Percent-encode an object key per path segment, as S3 expects (slashes stay). */
 const encodeKey = (key: string): string => key.split("/").map(encodeURIComponent).join("/");
+
+/** The five XML entities S3 escapes in a ListObjectsV2 answer. */
+function unxml(s: string): string {
+  return s.replace(/&(lt|gt|quot|apos|amp);/g, (_, e: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[e]!);
+}
 
 /** A filename safe inside a quoted Content-Disposition value. */
 export function safeFilename(name: string): string {
@@ -68,18 +75,18 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
 
   return {
     async presignPut(key, file, expiresSeconds): Promise<PresignedPut> {
-      assertTypeggKey("presignPut", key);
+      assertTypeggKey("presignPut", key, "staging");
       const headers = { "content-length": String(file.bytes), "content-type": TYPEGG_CONTENT_TYPE, "x-amz-checksum-sha256": hexToBase64(file.sha256) };
       return { url: await presign("PUT", key, expiresSeconds, headers), headers };
     },
 
     async presignGet(key, expiresSeconds, filename) {
-      assertTypeggKey("presignGet", key);
+      assertTypeggKey("presignGet", key, "donations");
       return presign("GET", key, expiresSeconds, {}, { "response-content-disposition": `attachment; filename="${safeFilename(filename)}"` });
     },
 
     async head(key): Promise<TypeggHead | null> {
-      assertTypeggKey("head", key);
+      assertTypeggKey("head", key, "staging");
       const res = await call("HeadObject", key, { method: "HEAD", headers: { "x-amz-checksum-mode": "ENABLED" } });
       await res.body?.cancel();
       if (res.status === 404) return null;
@@ -88,8 +95,8 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
     },
 
     async copy(from, to) {
-      assertTypeggKey("copy", from);
-      assertTypeggKey("copy", to);
+      assertTypeggKey("copy", from, "staging");
+      assertTypeggKey("copy", to, "donations");
       const res = await call("CopyObject", to, {
         method: "PUT",
         headers: { "x-amz-copy-source": `/${o.bucket}/${encodeKey(`${TYPEGG_PREFIX}${from}`)}`, "x-amz-checksum-algorithm": "SHA256" },
@@ -103,6 +110,34 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
       assertTypeggKey("delete", key);
       const res = await call("DeleteObject", key, { method: "DELETE" });
       await res.body?.cancel(); // 204; a missing key is a 204 too
+    },
+
+    async listDonations(max) {
+      const objects: TypeggListed[] = [];
+      let token: string | null = null;
+      // bounded: one page per 1000 keys, and never past `max` keys (the caller's own bound)
+      for (let page = 0; page < Math.ceil(max / 1000) + 1; page++) {
+        const u = new URL(`https://${o.bucket}.s3.${o.region}.amazonaws.com/`);
+        u.searchParams.set("list-type", "2");
+        u.searchParams.set("prefix", `${TYPEGG_PREFIX}${DONATIONS_PREFIX}`);
+        u.searchParams.set("max-keys", "1000");
+        if (token !== null) u.searchParams.set("continuation-token", token);
+        const client = new AwsClient({ ...o.credentials(), service: "s3", region: o.region, retries: 0 });
+        const res = await send(await client.sign(u.toString(), { method: "GET", signal: AbortSignal.timeout(timeoutMs) }));
+        const text = await res.text();
+        if (!res.ok || /<Error>/.test(text)) throw new Error(`S3 ListObjectsV2 ${TYPEGG_PREFIX}${DONATIONS_PREFIX}: ${res.status} ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200)}`);
+        for (const m of text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const key = unxml(/<Key>([\s\S]*?)<\/Key>/.exec(m[1]!)?.[1] ?? "");
+          const lastModified = /<LastModified>([^<]*)<\/LastModified>/.exec(m[1]!)?.[1] ?? "";
+          if (!key.startsWith(TYPEGG_PREFIX)) continue;
+          if (objects.length >= max) return { objects, truncated: true };
+          objects.push({ key: key.slice(TYPEGG_PREFIX.length), lastModified });
+        }
+        const truncated = /<IsTruncated>true<\/IsTruncated>/.test(text);
+        token = truncated ? unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(text)?.[1] ?? "") : null;
+        if (token === null || token === "") return { objects, truncated: false };
+      }
+      return { objects, truncated: true };
     },
   };
 }

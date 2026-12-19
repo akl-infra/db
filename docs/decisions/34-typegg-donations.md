@@ -50,12 +50,45 @@ files; the files never pass through its API.
    row is swapped in one conditional statement (the upload still valid and
    the previous donation still the one read: else `409 donation_conflict`),
    and only after the swap are the staged files and the previous donation's
-   files deleted. A failed copy deletes the partial copy and answers `503`;
-   a failed delete after the swap leaves an orphan no route can reach and an
-   `akldb-alarm: typegg-orphan:` line.
+   files deleted. A failed copy deletes EVERY target (a copy our side gave
+   up on can still land later) and records them as pending deletes, then
+   answers `503`. If the swap call itself throws, the outcome is ambiguous:
+   the commit reads the user's row back, and if it holds the new donation the
+   commit succeeded; otherwise the error stands and the new files are NOT
+   deleted inline (the write might still land) but recorded as pending.
 4. `DELETE /v1/typegg/donations/:typeggUserId` deletes the row and the
-   user's pending upload rows, then the files. It is `204` whether or not
-   there was one.
+   user's pending upload rows and records the files as pending deletes, in
+   one batch, then deletes the files. It is `204` whether or not there was
+   one.
+
+### Deletes are never lost (`typegg_trash`, migrations/0043)
+
+Withdraw means the raw data goes, so no crash or failed `DeleteObject` may
+leave it behind. The swap and the withdraw write one `typegg_trash` row per
+file of the donation they remove in the SAME batch as the row change; the
+inline deletes clear the rows of the files that went. A row is never written
+for a key under a current donation's folder (the SQL checks it). The nightly
+job set (`core/nightly.ts`) runs `typegg-reconcile` (`reconcileTypegg`):
+
+1. drain: delete each pending key unless its donation id is current (then
+   just forget the row: an ambiguous commit landed after all), and clear the
+   rows of the deletes that went;
+2. sweep: list `typegg/donations/` (ListObjectsV2, the role's existing
+   bucket-wide `DataList` grant) and delete every object whose donation id no
+   row holds and whose LastModified is more than a day old (a commit copies
+   seconds before its swap). It deletes nothing, and raises an
+   `akldb-alarm: typegg-sweep:` line, when the listing was cut short (more
+   than 20,000 objects) or more than 100 objects look unreferenced -- a
+   stale or empty database must never wipe the bucket.
+
+Staged objects are not recorded: the `typegg-staging-expiry` lifecycle rule
+deletes them after a day. `typegg_trash` is operational, like
+`typegg_uploads`: it is never dumped (its keys name objects of the bucket
+the source ran on), and a restore empties it; the sweep finds whatever a
+restore forgot. A restore from an OLDER dump drops the newer donations' rows,
+and the sweep then deletes their files a day later: that is the restored
+state (those donations no longer exist), so a rehost that wants them back
+must restore them before that.
 
 Reads are public: `GET /v1/typegg/donations` (every current donation,
 newest first, ETag'd on `typegg_head.version`, which triggers move on every
@@ -87,8 +120,10 @@ to pass registration, which let its key act on the acting lane.) The portal
 proves the donor's identity itself (TypeGG OAuth, on its own server); the
 cap is akldb's trust in the portal.
 
-Writes for one TypeGG user are limited to 20 an hour (`scope:
-"typegg_user"`), on top of the usual per-actor and per-client counters.
+Uploads and commits for one TypeGG user are limited to 20 an hour
+(`scope: "typegg_user"`), on top of the usual per-actor and per-client
+counters. A withdraw is never limited by it: a donor can always take their
+data back.
 
 ## Storage
 
@@ -111,5 +146,5 @@ the files are copied; a bundle of the files themselves is a later step.
 
 ## Invariants
 
-LDB-TG1..LDB-TG13 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
+LDB-TG1..LDB-TG15 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
 `tests/platform/typegg-s3.test.ts` and `tests/infra/akldb.test.ts`.

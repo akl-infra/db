@@ -1,13 +1,15 @@
 // [LDB-TG13] The TypeGG object port's S3 adapter (src/platform/typegg-s3.ts) and its key guard, over a fake fetch:
 // what a presigned PUT pins, what a presigned GET carries, how HeadObject/CopyObject/DeleteObject are asked and read,
-// and that no call ever leaves typegg/staging/ or typegg/donations/.
+// that no call ever leaves typegg/staging/ or typegg/donations/ (each in its own area), and the donations listing (TG14).
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { createTypeggS3, safeFilename } from "../../src/platform/typegg-s3";
-import { assertTypeggKey, base64ToHex, hexToBase64, MemoryTypeggObjects } from "../../src/platform/typegg";
+import { assertTypeggKey, base64ToHex, hexToBase64, MemoryTypeggObjects, parseDonationKey } from "../../src/platform/typegg";
 
 const UPLOAD = "01J0000000000000000000000A";
 const DONATION = "01J0000000000000000000000B";
+const MISSING = "01J0000000000000000000000C";
+const BROKEN = "01J0000000000000000000000D";
 const creds = () => ({ accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret", sessionToken: "tok" });
 
 function fake(answer: (r: Request) => Response) {
@@ -43,13 +45,13 @@ describe("typegg S3 adapter (TG13)", () => {
   it("[LDB-TG13] head asks for the checksum and reads size and SHA-256; a missing object is null; other errors throw", async () => {
     const sha = createHash("sha256").update("hello").digest("hex");
     const { s3, seen } = fake((r) =>
-      r.url.includes("missing") ? new Response(null, { status: 404 }) : r.url.includes("broken") ? new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }) : new Response(null, { headers: { "content-length": "5", "x-amz-checksum-sha256": hexToBase64(sha) } }),
+      r.url.includes(MISSING) ? new Response(null, { status: 404 }) : r.url.includes(BROKEN) ? new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }) : new Response(null, { headers: { "content-length": "5", "x-amz-checksum-sha256": hexToBase64(sha) } }),
     );
     expect(await s3.head(`staging/${UPLOAD}/raw.ndjson.gz`)).toEqual({ bytes: 5, sha256: sha });
     expect(seen[0]!.method).toBe("HEAD");
     expect(seen[0]!.headers.get("x-amz-checksum-mode")).toBe("ENABLED");
-    expect(await s3.head(`donations/missing/${DONATION}/raw.ndjson.gz`)).toBeNull();
-    await expect(s3.head(`donations/broken/${DONATION}/raw.ndjson.gz`)).rejects.toThrow(/403 AccessDenied/);
+    expect(await s3.head(`staging/${MISSING}/raw.ndjson.gz`)).toBeNull();
+    await expect(s3.head(`staging/${BROKEN}/raw.ndjson.gz`)).rejects.toThrow(/403 AccessDenied/);
   });
 
   it("[LDB-TG13] copy is a CopyObject from the staged key that recomputes SHA-256; a 200 with an <Error> body or a 404 throws", async () => {
@@ -85,5 +87,44 @@ describe("typegg S3 adapter (TG13)", () => {
       await expect(mem.delete(key), key).rejects.toThrow(/refused/);
     }
     expect(seen).toEqual([]);
+  });
+
+  it("[LDB-TG13] each operation is narrowed to its own area: PUTs and HEADs only in staging/, GETs only out of donations/, copies only staging/ -> donations/", async () => {
+    const { s3, seen } = fake(() => new Response(null));
+    const mem = new MemoryTypeggObjects();
+    const staged = `staging/${UPLOAD}/raw.ndjson.gz`;
+    const donated = `donations/u_1/${DONATION}/raw.ndjson.gz`;
+    for (const o of [s3, mem]) {
+      await expect(o.presignPut(donated, { bytes: 1, sha256: "a".repeat(64) }, 900)).rejects.toThrow(/refused/);
+      await expect(o.presignGet(staged, 300, "f")).rejects.toThrow(/refused/);
+      await expect(o.head(donated)).rejects.toThrow(/refused/);
+      await expect(o.copy(donated, `donations/u_2/${DONATION}/raw.ndjson.gz`)).rejects.toThrow(/refused/);
+      await expect(o.copy(staged, `staging/${MISSING}/raw.ndjson.gz`)).rejects.toThrow(/refused/);
+    }
+    expect(seen).toEqual([]);
+    expect(() => assertTypeggKey("delete", staged)).not.toThrow();
+    expect(() => assertTypeggKey("delete", donated)).not.toThrow();
+    expect(parseDonationKey(donated)).toEqual({ typeggUserId: "u_1", donationId: DONATION, kind: "raw" });
+    expect(parseDonationKey(staged)).toBeNull();
+  });
+
+  it("[LDB-TG14] listDonations pages ListObjectsV2 under typegg/donations/ only, answers keys relative to typegg/, and stops at its bound", async () => {
+    const page = (keys: string[], next: string | null) =>
+      `<?xml version="1.0"?><ListBucketResult><IsTruncated>${next !== null}</IsTruncated>${keys.map((k) => `<Contents><Key>typegg/${k}</Key><LastModified>2026-12-01T00:00:00.000Z</LastModified><Size>1</Size></Contents>`).join("")}${next !== null ? `<NextContinuationToken>${next}</NextContinuationToken>` : ""}</ListBucketResult>`;
+    const a = `donations/u_1/${DONATION}/raw.ndjson.gz`;
+    const b = `donations/u_&amp;/x`;
+    const c = `donations/u_2/${DONATION}/clean.ndjson.gz`;
+    const { s3, seen } = fake((r) => new Response(new URL(r.url).searchParams.get("continuation-token") === "t&amp;1".replace("&amp;", "&") ? page([c], null) : page([a, b], "t&amp;1")));
+    const all = await s3.listDonations(10);
+    expect(all).toEqual({ objects: [{ key: a, lastModified: "2026-12-01T00:00:00.000Z" }, { key: "donations/u_&/x", lastModified: "2026-12-01T00:00:00.000Z" }, { key: c, lastModified: "2026-12-01T00:00:00.000Z" }], truncated: false });
+    expect(seen.map((r) => r.method)).toEqual(["GET", "GET"]);
+    const u = new URL(seen[0]!.url);
+    expect(u.pathname).toBe("/");
+    expect(u.searchParams.get("list-type")).toBe("2");
+    expect(u.searchParams.get("prefix")).toBe("typegg/donations/");
+    expect(new URL(seen[1]!.url).searchParams.get("continuation-token")).toBe("t&1");
+    expect(await s3.listDonations(2)).toMatchObject({ truncated: true });
+    const { s3: bad } = fake(() => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }));
+    await expect(bad.listDonations(10)).rejects.toThrow(/403 AccessDenied/);
   });
 });

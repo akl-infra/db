@@ -10,7 +10,7 @@ export type TableName =
   | "link_submissions" | "wpm_submissions" | "layout_comments" | "comment_likes" | "moderation_review_history"
   | "modqueue_notifications" | "modqueue_delivery_gate" | "discord_pending_actions" | "discord_reopen_actions"
   | "discord_deny_modals" | "discord_reopen_confirmations" | "discord_rejection_dm_outbox"
-  | "typegg_uploads" | "typegg_donations" | "typegg_head";
+  | "typegg_uploads" | "typegg_donations" | "typegg_head" | "typegg_trash";
 
 export type Row = Record<string, unknown>;
 /** Column equality filter; every listed column must equal its value (`null` matches NULL). */

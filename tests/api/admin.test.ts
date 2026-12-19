@@ -431,6 +431,7 @@ describe("POST /v1/admin/dump, POST /v1/admin/magic-seed, POST /v1/admin/nightly
         "prune-rate-limits": "ok",
         "prune-nonces": "ok",
         "prune-idempotency": "ok",
+        "typegg-reconcile": "ok",
         "write-dump": "ok",
       });
       expect(body.dump).not.toBeNull();

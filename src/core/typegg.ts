@@ -11,13 +11,21 @@
 // one batch; the previous donation's files are deleted only after the swap
 // landed. A failure anywhere before the swap leaves the previous donation --
 // row and files -- exactly as it was.
+//
+// Deletes are never lost (LDB-TG14): the swap and the withdraw record the
+// removed donation's file keys in `typegg_trash` in the SAME batch, then
+// delete them inline and clear the rows; a failed or interrupted delete is
+// retried by `reconcileTypegg` (the nightly `typegg-reconcile` job, which
+// also deletes any object under typegg/donations/ that no row references
+// once it is older than a safety window). Nothing is ever deleted while
+// its donation id is current.
 import type { Actor } from "../auth/actor";
 import { canonical } from "./canonical";
 import { badRequest, donationConflict, invalidAlts, missingCap, notFound, rateLimited, typeggUnavailable, unknownLayoutRev, uploadExpired, uploadMismatch } from "./errors";
 import { take } from "./ratelimit";
 import type { Clock } from "./time";
 import { get as getFormat } from "../formats/registry";
-import { donationKey, stagingKey, TYPEGG_FILE_KINDS, TYPEGG_USER_ID_RE, type TypeggFileKind, type TypeggObjects } from "../platform/typegg";
+import { donationKey, parseDonationKey, stagingKey, TYPEGG_FILE_KINDS, TYPEGG_USER_ID_RE, type TypeggFileKind, type TypeggObjects } from "../platform/typegg";
 import type { TypeggDonationBody, TypeggSegmentBody, TypeggUploadBody } from "../routes/schemas";
 import type { Store, TypeggDonationRow } from "../store/port";
 
@@ -25,7 +33,7 @@ import type { Store, TypeggDonationRow } from "../store/port";
 export const UPLOAD_TTL_SECONDS = 15 * 60;
 /** A file redirect's presigned GET lives this long. */
 export const DOWNLOAD_TTL_SECONDS = 5 * 60;
-/** [LDB-TG9] Writes per TypeGG user (uploads, commits and withdraws together) per window. */
+/** [LDB-TG9] Writes per TypeGG user (uploads and commits together; a withdraw is never limited) per window. */
 export const TYPEGG_USER_LIMIT = 20;
 export const TYPEGG_USER_WINDOW_SECONDS = 3600;
 export const MAX_FILE_BYTES = 512 * 1024 * 1024;
@@ -197,15 +205,39 @@ export async function createUpload(deps: TypeggDeps, actor: Actor, body: TypeggU
   return { uploadId, expiresAt, puts };
 }
 
-/** Best-effort deletes after the fact: a failure leaves an orphan no route can reach, raised as one alarm line each. */
-async function deleteQuietly(objects: TypeggObjects, keys: string[]): Promise<void> {
+/** Best-effort deletes after the fact: answers the keys that went; a failure is one alarm line each (the trash row, if any, stays for the reconcile). */
+async function deleteQuietly(objects: TypeggObjects, keys: string[]): Promise<string[]> {
+  const gone: string[] = [];
   for (const key of keys) {
     try {
       await objects.delete(key);
+      gone.push(key);
     } catch (e) {
-      // handled: an unreachable orphan, not a correctness problem; the alarm line names it for a manual delete
+      // handled: the key stays pending in typegg_trash (or is unreferenced); the nightly reconcile retries it
       console.error(`akldb-alarm: typegg-orphan: typegg/${key}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+  return gone;
+}
+
+/** Record keys as pending deletes without failing the caller (the reconcile's sweep still finds them if this fails too). */
+async function trashQuietly(deps: TypeggDeps, keys: string[]): Promise<void> {
+  try {
+    await deps.store.typegg.trash(keys, deps.now());
+  } catch (e) {
+    // handled: an unreferenced object under donations/ is still swept by the reconcile once past its safety window
+    console.error(`akldb-alarm: typegg-trash: ${keys.map((k) => `typegg/${k}`).join(", ")}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Delete keys already recorded in typegg_trash, and clear the rows of those that went (inline after a swap or withdraw). */
+async function drainKeys(deps: TypeggDeps, objects: TypeggObjects, keys: string[]): Promise<void> {
+  const gone = await deleteQuietly(objects, keys);
+  try {
+    await deps.store.typegg.untrash(gone);
+  } catch (e) {
+    // handled: a pending row whose object is already gone costs the reconcile one idempotent delete
+    console.error(`typegg: untrash failed (the reconcile clears it): ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -244,11 +276,13 @@ export async function commitDonation(deps: TypeggDeps, actor: Actor, body: Typeg
   // The files copy side by side (a server-side copy of a large file takes seconds, and the request has ~35 s in all).
   const targets = declared.map((f) => donationKey(typeggUserId, donationId, f.kind));
   const copies = await Promise.allSettled(declared.map((f, i) => objects.copy(stagingKey(upload.id, f.kind), targets[i]!)));
-  const copied = targets.filter((_, i) => copies[i]!.status === "fulfilled");
   const failed = copies.find((r): r is PromiseRejectedResult => r.status === "rejected");
   if (failed !== undefined) {
     console.error(`typegg commit: copy failed for upload ${upload.id}: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`);
-    await deleteQuietly(objects, copied);
+    // [LDB-TG14] EVERY target, not just the copies that answered: a copy that timed out on our side can still land on S3
+    // afterwards. The trash rows stay (no untrash) so the reconcile deletes a late arrival; this id never becomes current.
+    await trashQuietly(deps, targets);
+    await deleteQuietly(objects, targets);
     throw typeggUnavailable();
   }
 
@@ -267,24 +301,39 @@ export async function commitDonation(deps: TypeggDeps, actor: Actor, body: Typeg
     via: actor.via,
     created_at: at,
   };
-  // [LDB-TG4] the swap: one batch, conditional on the upload and on the previous donation still being current
+  const replaced = previous === null ? [] : filesOf(previous).map((k) => donationKey(previous.typegg_user_id, previous.donation_id, k));
+  // [LDB-TG4] the swap: one batch, conditional on the upload and on the previous donation still being current;
+  // [LDB-TG14] the replaced donation's files become pending deletes in that same batch
   let swapped: boolean;
   try {
-    swapped = await store.typegg.commit({ row, uploadId: upload.id, nowIso: at, previousDonationId: previous?.donation_id ?? null });
+    swapped = await store.typegg.commit({ row, uploadId: upload.id, nowIso: at, previousDonationId: previous?.donation_id ?? null, trash: replaced });
   } catch (e) {
-    await deleteQuietly(objects, copied);
-    throw e;
+    // [LDB-TG15] An error here is ambiguous: the batch may have landed. Read back; if this donation is current, it did.
+    let landed: boolean | null;
+    try {
+      landed = (await store.typegg.current(typeggUserId))?.donation_id === donationId;
+    } catch {
+      landed = null; // handled: unknown either way, so nothing is deleted; the reconcile settles it
+    }
+    if (landed !== true) {
+      // Not current now, but it could still land (an in-flight write): never delete inline; the reconcile deletes these
+      // only while the id is not current. When even the read failed, record nothing (the sweep still covers them).
+      if (landed === false) await trashQuietly(deps, targets);
+      throw e;
+    }
+    swapped = true;
   }
   if (!swapped) {
-    await deleteQuietly(objects, copied);
+    // A definite "no": nothing was written and this id can never become current.
+    await deleteQuietly(objects, targets);
     const still = await store.typegg.upload(upload.id);
     if (still === null || still.expires_at <= deps.now()) throw uploadExpired(upload.id);
     throw donationConflict(typeggUserId);
   }
 
-  // After the swap: the staged copies, then the replaced donation's files (LDB-TG5).
+  // After the swap: the staged copies (they also expire by lifecycle), then the replaced donation's files (LDB-TG5).
   await deleteQuietly(objects, declared.map((f) => stagingKey(upload.id, f.kind)));
-  if (previous !== null) await deleteQuietly(objects, filesOf(previous).map((k) => donationKey(previous.typegg_user_id, previous.donation_id, k)));
+  await drainKeys(deps, objects, replaced);
   return donationToWire(row);
 }
 
@@ -293,17 +342,109 @@ function filesOf(row: TypeggDonationRow): TypeggFileKind[] {
   return TYPEGG_FILE_KINDS.filter((k) => files[k] !== undefined);
 }
 
-/** `DELETE /v1/typegg/donations/:typeggUserId` (LDB-TG6): the row (and the user's staged upload rows), then the files. Idempotent. */
+/**
+ * `DELETE /v1/typegg/donations/:typeggUserId` (LDB-TG6): the row (and the user's staged upload rows) with the files as
+ * pending deletes in one batch, then the files. Idempotent, and never rate-limited: a donor can always take their data back.
+ */
 export async function withdrawDonation(deps: TypeggDeps, actor: Actor, rawUserId: string): Promise<void> {
   requireDonor(actor);
   const typeggUserId = validateTypeggUserId(rawUserId, "typeggUserId");
   const objects = objectsOf(deps);
-  await limitUser(deps, typeggUserId);
   const previous = await deps.store.typegg.current(typeggUserId);
-  const gone = await deps.store.typegg.withdraw(typeggUserId, previous?.donation_id ?? null);
+  const keys = previous === null ? [] : filesOf(previous).map((k) => donationKey(previous.typegg_user_id, previous.donation_id, k));
+  const gone = await deps.store.typegg.withdraw(typeggUserId, previous?.donation_id ?? null, keys, deps.now());
   if (previous === null) return;
   if (!gone) throw donationConflict(typeggUserId);
-  await deleteQuietly(objects, filesOf(previous).map((k) => donationKey(previous.typegg_user_id, previous.donation_id, k)));
+  await drainKeys(deps, objects, keys);
+}
+
+// --- the reconcile (LDB-TG14) ------------------------------------------------------
+
+/** An unreferenced object under donations/ is swept only once it is this old (a commit in flight copies minutes before its swap). */
+export const SWEEP_MIN_AGE_SECONDS = 24 * 3600;
+/** At most this many pending deletes are drained per run (oldest first); the rest wait for the next run. */
+export const DRAIN_BATCH = 500;
+/** At most this many objects are listed per run. */
+export const LIST_MAX = 20_000;
+/**
+ * More unreferenced old objects than this in one run means something is wrong (an empty or stale database, say): the sweep
+ * then deletes NOTHING and raises one alarm line, so a broken read can never wipe the bucket.
+ */
+export const SWEEP_MAX_DELETES = 100;
+
+export interface ReconcileReport {
+  drained: number;
+  kept: number;
+  failed: number;
+  swept: number;
+  /** null: the sweep ran; else why it deleted nothing. */
+  sweepSkipped: null | "list_truncated" | "too_many";
+}
+
+/**
+ * The nightly `typegg-reconcile` job (core/nightly.ts): (1) drain `typegg_trash` -- delete each pending key unless its
+ * donation id is current (then just forget the row), clearing the rows of the deletes that went; (2) sweep -- delete every
+ * object under typegg/donations/ whose donation id no row holds and that is older than `SWEEP_MIN_AGE_SECONDS`, unless
+ * the listing was cut short or there are more than `SWEEP_MAX_DELETES` such objects (then nothing, and an alarm line).
+ * No bucket (Workers): nothing to do.
+ */
+export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjects | undefined; now: Clock }): Promise<ReconcileReport | null> {
+  const { store, objects } = deps;
+  if (objects === undefined) return null;
+  const report: ReconcileReport = { drained: 0, kept: 0, failed: 0, swept: 0, sweepSkipped: null };
+
+  const pending = await store.typegg.trashed(DRAIN_BATCH);
+  const forget: string[] = [];
+  for (const row of pending) {
+    const parsed = parseDonationKey(row.key);
+    if (parsed !== null && (await store.typegg.current(parsed.typeggUserId))?.donation_id === parsed.donationId) {
+      forget.push(row.key); // its donation landed after all (an ambiguous commit): the file is live, never delete it
+      report.kept++;
+      continue;
+    }
+    try {
+      await objects.delete(row.key);
+      forget.push(row.key);
+      report.drained++;
+    } catch (e) {
+      report.failed++;
+      // handled: the row stays pending and the next run retries it; the alarm line names it
+      console.error(`akldb-alarm: typegg-orphan: typegg/${row.key}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  await store.typegg.untrash(forget);
+
+  // The sweep: re-read the current ids AFTER listing, so a donation committed while we listed is never taken as unreferenced.
+  const listed = await objects.listDonations(LIST_MAX);
+  if (listed.truncated) {
+    report.sweepSkipped = "list_truncated";
+    console.error(`akldb-alarm: typegg-sweep: more than ${LIST_MAX} objects under typegg/donations/; the sweep did not run`);
+    return report;
+  }
+  const live = new Set((await store.typegg.list()).map((r) => r.donation_id));
+  const cutoff = Date.parse(deps.now()) - SWEEP_MIN_AGE_SECONDS * 1000;
+  const doomed = listed.objects.filter((o) => {
+    const parsed = parseDonationKey(o.key);
+    const modified = Date.parse(o.lastModified);
+    return parsed !== null && !live.has(parsed.donationId) && !Number.isNaN(modified) && modified < cutoff;
+  });
+  if (doomed.length > SWEEP_MAX_DELETES) {
+    report.sweepSkipped = "too_many";
+    console.error(`akldb-alarm: typegg-sweep: ${doomed.length} unreferenced objects under typegg/donations/ (more than ${SWEEP_MAX_DELETES}); deleted none, check the database before deleting by hand`);
+    return report;
+  }
+  for (const o of doomed) {
+    try {
+      await objects.delete(o.key);
+      report.swept++;
+    } catch (e) {
+      report.failed++;
+      // handled: still unreferenced next run, so the next sweep retries it; the alarm line names it
+      console.error(`akldb-alarm: typegg-orphan: typegg/${o.key}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  if (report.drained + report.swept + report.kept + report.failed > 0) console.log(`typegg-reconcile: ${JSON.stringify(report)}`);
+  return report;
 }
 
 /** `GET /v1/typegg/donations`: every current donation, newest first. */

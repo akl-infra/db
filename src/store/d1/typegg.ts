@@ -1,9 +1,13 @@
 // D1 implementation of `TypeggStore` (src/store/port.ts; docs/decisions/34-typegg-donations.md): the ONLY file that
-// reads or writes `typegg_uploads`, `typegg_donations` and `typegg_head` (migrations/0042), apart from the dump's pager
-// and restore (store/d1/dump.ts). The swap is one batch: the conditional upsert of the user's single row, then the
-// upload's consumption, conditional on the swap having landed -- deterministic SQL over the database's own state, so a
-// re-executed unit (the shim, SH5) decides the same way.
-import type { TypeggDonationRow, TypeggStore, TypeggUploadRow } from "../port";
+// reads or writes `typegg_uploads`, `typegg_donations`, `typegg_head` (migrations/0042) and `typegg_trash`
+// (migrations/0043), apart from the dump's pager and restore (store/d1/dump.ts). The swap is one batch: the conditional
+// upsert of the user's single row, then the upload's consumption and the previous files' pending deletes, both
+// conditional on the swap having landed -- deterministic SQL over the database's own state, so a re-executed unit (the
+// shim, SH5) decides the same way.
+import type { TypeggDonationRow, TypeggStore, TypeggTrashRow, TypeggUploadRow } from "../port";
+
+// [LDB-TG14] A pending delete is never recorded for a key under a CURRENT donation's folder, whatever the caller passed.
+const NOT_LIVE = "NOT EXISTS (SELECT 1 FROM typegg_donations d WHERE substr(?1, 1, length('donations/' || d.typegg_user_id || '/' || d.donation_id || '/')) = 'donations/' || d.typegg_user_id || '/' || d.donation_id || '/')";
 
 const DONATION_COLUMNS = "typegg_user_id, donation_id, username, races, first_race_at, last_race_at, segments_json, files_json, clean_engine, via, created_at";
 
@@ -59,18 +63,43 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
         db
           .prepare("DELETE FROM typegg_uploads WHERE id = ? AND EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?)")
           .bind(r.uploadId, row.typegg_user_id, row.donation_id),
+        // [LDB-TG14] the replaced donation's files become pending deletes in the same unit, only if the swap landed
+        ...r.trash.map((key) =>
+          db
+            .prepare(`INSERT OR IGNORE INTO typegg_trash (key, created_at) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ?3 AND donation_id = ?4) AND ${NOT_LIVE}`)
+            .bind(key, r.nowIso, row.typegg_user_id, row.donation_id),
+        ),
       ]);
       return (swap!.meta.changes ?? 0) > 0; // > 0, not === 1: D1 counts the typegg_head trigger's row too
     },
-    async withdraw(typeggUserId, donationId) {
+    async withdraw(typeggUserId, donationId, trash, nowIso) {
       const uploads = db.prepare("DELETE FROM typegg_uploads WHERE typegg_user_id = ?").bind(typeggUserId);
       // null: the caller saw no donation, so none is deleted -- one committed meanwhile keeps its row AND its files
       if (donationId === null) {
         await uploads.run();
         return false;
       }
-      const [gone] = await db.batch([db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId), uploads]);
+      const [gone] = await db.batch([
+        db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId),
+        uploads,
+        // [LDB-TG14] that donation's files become pending deletes in the same unit (never a current donation's)
+        ...trash.map((key) =>
+          db.prepare(`INSERT OR IGNORE INTO typegg_trash (key, created_at) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM typegg_donations WHERE donation_id = ?3) AND ${NOT_LIVE}`).bind(key, nowIso, donationId),
+        ),
+      ]);
       return (gone!.meta.changes ?? 0) > 0; // the trigger's row counts too (see commit)
+    },
+    async trash(keys, nowIso) {
+      if (keys.length === 0) return;
+      await db.batch(keys.map((key) => db.prepare(`INSERT OR IGNORE INTO typegg_trash (key, created_at) SELECT ?1, ?2 WHERE ${NOT_LIVE}`).bind(key, nowIso)));
+    },
+    async trashed(limit) {
+      const { results } = await db.prepare("SELECT key, created_at FROM typegg_trash ORDER BY created_at ASC, key ASC LIMIT ?").bind(limit).all<TypeggTrashRow>();
+      return results;
+    },
+    async untrash(keys) {
+      if (keys.length === 0) return;
+      await db.batch(keys.map((key) => db.prepare("DELETE FROM typegg_trash WHERE key = ?").bind(key)));
     },
     async pruneUploads(beforeIso) {
       const res = await db.prepare("DELETE FROM typegg_uploads WHERE expires_at < ?").bind(beforeIso).run();
