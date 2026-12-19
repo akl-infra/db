@@ -43,13 +43,13 @@ function depsOf(c: { env: Bindings }, p: ReturnType<typeof platformOf>): typegg.
 typeggRoute.post("/v1/typegg/uploads", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const body = parseTypeggUploadBody(await readJson(c.req));
-  return c.json(await typegg.createUpload(depsOf(c, platformOf(c)), c.get("actor"), body), 201);
+  return c.json(await typegg.createUpload(depsOf(c, platformOf(c)), c.get("actor"), body));
 });
 
 typeggRoute.post("/v1/typegg/donations", async (c) => {
   c.header("Cache-Control", "private, no-store");
   const body = parseTypeggDonationBody(await readJson(c.req));
-  return c.json({ donation: await typegg.commitDonation(depsOf(c, platformOf(c)), c.get("actor"), body) }, 201);
+  return c.json(await typegg.commitDonation(depsOf(c, platformOf(c)), c.get("actor"), body));
 });
 
 typeggRoute.delete("/v1/typegg/donations/:typeggUserId", async (c) => {

@@ -175,13 +175,24 @@ Resources:
           - ObjectOwnership: BucketOwnerEnforced
       LifecycleConfiguration:
         Rules:
-          # Current objects (snap/ and dumps/) never expire; only versions that were overwritten or deleted do.
+          # Current objects (snap/, dumps/, log/ and typegg/donations/) never expire; only versions that were overwritten or deleted do.
           - Id: expire-noncurrent
             Status: Enabled
             NoncurrentVersionExpiration: { NoncurrentDays: 35 }
           - Id: abort-multipart
             Status: Enabled
             AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+          # TypeGG donations (docs/decisions/34-typegg-donations.md, LDB-TG7/TG11): a staged upload nobody committed is
+          # gone a day later, and a withdrawn or replaced donation's files keep no old version past a day.
+          - Id: typegg-staging-expiry
+            Status: Enabled
+            Prefix: typegg/staging/
+            ExpirationInDays: 1
+          - Id: typegg-noncurrent
+            Status: Enabled
+            Prefix: typegg/
+            NoncurrentVersionExpiration: { NoncurrentDays: 1 }
+            ExpiredObjectDeleteMarker: true
       Tags:
         - { Key: project, Value: akldb }
         - { Key: stage, Value: !Ref Stage }
@@ -208,13 +219,24 @@ Resources:
           - ObjectOwnership: BucketOwnerEnforced
       LifecycleConfiguration:
         Rules:
-          # Current objects (snap/ and dumps/) never expire; only versions that were overwritten or deleted do.
+          # Current objects (snap/, dumps/, log/ and typegg/donations/) never expire; only versions that were overwritten or deleted do.
           - Id: expire-noncurrent
             Status: Enabled
             NoncurrentVersionExpiration: { NoncurrentDays: 35 }
           - Id: abort-multipart
             Status: Enabled
             AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+          # TypeGG donations (docs/decisions/34-typegg-donations.md, LDB-TG7/TG11): a staged upload nobody committed is
+          # gone a day later, and a withdrawn or replaced donation's files keep no old version past a day.
+          - Id: typegg-staging-expiry
+            Status: Enabled
+            Prefix: typegg/staging/
+            ExpirationInDays: 1
+          - Id: typegg-noncurrent
+            Status: Enabled
+            Prefix: typegg/
+            NoncurrentVersionExpiration: { NoncurrentDays: 1 }
+            ExpiredObjectDeleteMarker: true
       Tags:
         - { Key: project, Value: akldb }
         - { Key: stage, Value: !Ref Stage }
@@ -357,6 +379,17 @@ Resources:
                 Effect: Allow
                 Action: s3:DeleteObject
                 Resource: !Sub "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}/log/*"
+              # TypeGG donation files (docs/decisions/34-typegg-donations.md, LDB-TG11): presigned PUTs into staging/, the
+              # commit's HEAD and copy into donations/, presigned GETs of donations/, and deletes of both. Nothing else.
+              - Sid: TypeggObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}/typegg/staging/*"
+                  - !Sub "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}/typegg/donations/*"
               # The api hands the nightly work to the jobs function's live alias (asynchronous invoke), never to $LATEST.
               - Sid: InvokeJobs
                 Effect: Allow
