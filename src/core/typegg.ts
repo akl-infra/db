@@ -16,9 +16,9 @@
 // removed donation's file keys in `typegg_trash` in the SAME batch, then
 // delete them inline and clear the rows; a failed or interrupted delete is
 // retried by `reconcileTypegg` (the nightly `typegg-reconcile` job, which
-// also deletes any object under typegg/donations/ that no row references
-// once it is older than a safety window). Nothing is ever deleted while
-// its donation id is current.
+// also sweeps typegg/donations/ for folders a newer donation of the same
+// user superseded, past a safety window and behind several tripwires).
+// Nothing is ever deleted while its donation id is current.
 import type { Actor } from "../auth/actor";
 import { canonical } from "./canonical";
 import { badRequest, donationConflict, invalidAlts, missingCap, notFound, rateLimited, typeggUnavailable, unknownLayoutRev, uploadExpired, uploadMismatch } from "./errors";
@@ -360,45 +360,84 @@ export async function withdrawDonation(deps: TypeggDeps, actor: Actor, rawUserId
 
 // --- the reconcile (LDB-TG14) ------------------------------------------------------
 
-/** An unreferenced object under donations/ is swept only once it is this old (a commit in flight copies minutes before its swap). */
+/** An unreferenced folder under donations/ is considered only once its newest object is this old (a commit in flight copies minutes before its swap). */
 export const SWEEP_MIN_AGE_SECONDS = 24 * 3600;
-/** At most this many pending deletes are drained per run (oldest first); the rest wait for the next run. */
+/** At most this many pending deletes are drained per run (never-tried first, then least recently tried); the rest wait. */
 export const DRAIN_BATCH = 500;
 /** At most this many objects are listed per run. */
 export const LIST_MAX = 20_000;
-/**
- * More unreferenced old objects than this in one run means something is wrong (an empty or stale database, say): the sweep
- * then deletes NOTHING and raises one alarm line, so a broken read can never wipe the bucket.
- */
+/** More unreferenced old folders than this in one run deletes NOTHING (an alarm instead), whatever the ratio below allows. */
 export const SWEEP_MAX_DELETES = 100;
+/**
+ * More than this share of the listed folders unreferenced (past the safety window) deletes NOTHING: a healthy bucket has
+ * almost none, so many means the database or the listing is wrong (an empty, partial or older table). At least
+ * `SWEEP_MIN_ALLOWED` folder is always allowed, so one orphan in a tiny bucket does not stop the sweep for good.
+ */
+export const SWEEP_MAX_UNREFERENCED_SHARE = 0.1;
+export const SWEEP_MIN_ALLOWED = 1;
+/** [LDB-TG16] A restore pauses the sweep this long, counted from the first reconcile that sees its marker. */
+export const SWEEP_PAUSE_AFTER_RESTORE_SECONDS = 3 * 24 * 3600;
 
 export interface ReconcileReport {
   drained: number;
   kept: number;
   failed: number;
   swept: number;
+  /** Unreferenced old folders the sweep may never delete (no row for the user, or newer than the user's donation): alarmed. */
+  held: number;
   /** null: the sweep ran; else why it deleted nothing. */
-  sweepSkipped: null | "list_truncated" | "too_many";
+  sweepSkipped: null | "list_truncated" | "paused" | "no_rows" | "too_many";
 }
 
 /**
- * The nightly `typegg-reconcile` job (core/nightly.ts): (1) drain `typegg_trash` -- delete each pending key unless its
- * donation id is current (then just forget the row), clearing the rows of the deletes that went; (2) sweep -- delete every
- * object under typegg/donations/ whose donation id no row holds and that is older than `SWEEP_MIN_AGE_SECONDS`, unless
- * the listing was cut short or there are more than `SWEEP_MAX_DELETES` such objects (then nothing, and an alarm line).
+ * The sweep's pause (LDB-TG16): a restore writes `"restore"` first thing; the first run that sees it turns it into an
+ * instant `SWEEP_PAUSE_AFTER_RESTORE_SECONDS` later; a run past that instant clears it. Answers the instant while paused.
+ */
+async function sweepPausedUntil(store: Store, nowIso: string): Promise<string | null> {
+  const marker = await store.typegg.sweepPause();
+  if (marker === null) return null;
+  const until = Date.parse(marker);
+  if (marker === "restore" || Number.isNaN(until)) {
+    const next = new Date(Date.parse(nowIso) + SWEEP_PAUSE_AFTER_RESTORE_SECONDS * 1000).toISOString();
+    await store.typegg.setSweepPause(next);
+    return next;
+  }
+  if (Date.parse(nowIso) < until) return marker;
+  await store.typegg.setSweepPause(null);
+  return null;
+}
+
+/**
+ * The nightly `typegg-reconcile` job (core/nightly.ts).
+ *
+ * (1) Drain `typegg_trash`, up to `DRAIN_BATCH` rows, never-tried first: delete each pending key unless its donation id
+ * is current (then just forget the row), clearing the rows of the deletes that went and noting the failures
+ * (`retryLater`), so failing rows rotate to the back.
+ *
+ * (2) Sweep `typegg/donations/` for files no row references, grouped by folder (`<user>/<donationId>/`). Only an OLD
+ * folder (its newest object past `SWEEP_MIN_AGE_SECONDS`) whose donation id is OLDER than the same user's current
+ * donation id (ULIDs sort by time) is deleted: it was superseded. A folder whose user has no row, or whose id is newer
+ * than the user's row (a commit that never landed; a restored older table), is never deleted here, only alarmed
+ * (`held`). The whole sweep deletes nothing, and raises one `akldb-alarm: typegg-sweep:` line, when the listing was cut
+ * short, a restore paused it (LDB-TG16), no donation row exists while folders do, or the old unreferenced folders are
+ * more than `SWEEP_MAX_UNREFERENCED_SHARE` of the listed ones (at least `SWEEP_MIN_ALLOWED`) or `SWEEP_MAX_DELETES`.
  * No bucket (Workers): nothing to do.
  */
 export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjects | undefined; now: Clock }): Promise<ReconcileReport | null> {
   const { store, objects } = deps;
   if (objects === undefined) return null;
-  const report: ReconcileReport = { drained: 0, kept: 0, failed: 0, swept: 0, sweepSkipped: null };
+  const report: ReconcileReport = { drained: 0, kept: 0, failed: 0, swept: 0, held: 0, sweepSkipped: null };
+  const log = (): void => {
+    if (report.drained + report.swept + report.kept + report.failed + report.held > 0 || report.sweepSkipped !== null) console.log(`typegg-reconcile: ${JSON.stringify(report)}`);
+  };
 
   const pending = await store.typegg.trashed(DRAIN_BATCH);
   const forget: string[] = [];
+  const retry: string[] = [];
   for (const row of pending) {
     const parsed = parseDonationKey(row.key);
     if (parsed !== null && (await store.typegg.current(parsed.typeggUserId))?.donation_id === parsed.donationId) {
-      forget.push(row.key); // its donation landed after all (an ambiguous commit): the file is live, never delete it
+      forget.push(row.key); // its donation landed after all (an ambiguous commit) or was restored: the file is live, never delete it
       report.kept++;
       continue;
     }
@@ -408,42 +447,83 @@ export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjec
       report.drained++;
     } catch (e) {
       report.failed++;
-      // handled: the row stays pending and the next run retries it; the alarm line names it
+      retry.push(row.key);
+      // handled: the row stays pending (rotated behind untried rows) and a later run retries it; the alarm line names it
       console.error(`akldb-alarm: typegg-orphan: typegg/${row.key}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   await store.typegg.untrash(forget);
+  await store.typegg.retryLater(retry, deps.now());
 
-  // The sweep: re-read the current ids AFTER listing, so a donation committed while we listed is never taken as unreferenced.
+  const skip = (why: NonNullable<ReconcileReport["sweepSkipped"]>, message: string): ReconcileReport => {
+    report.sweepSkipped = why;
+    // a pause after a restore is expected (a plain line); every other skip is an alarm
+    if (why === "paused") console.log(`typegg-sweep: ${message}`);
+    else console.error(`akldb-alarm: typegg-sweep: ${message}`);
+    log();
+    return report;
+  };
+
+  const pausedUntil = await sweepPausedUntil(store, deps.now());
+  if (pausedUntil !== null) return skip("paused", `paused until ${pausedUntil} after a restore; deleted none`);
+
+  // The sweep: re-read the current rows AFTER listing, so a donation committed while we listed is never taken as unreferenced.
   const listed = await objects.listDonations(LIST_MAX);
-  if (listed.truncated) {
-    report.sweepSkipped = "list_truncated";
-    console.error(`akldb-alarm: typegg-sweep: more than ${LIST_MAX} objects under typegg/donations/; the sweep did not run`);
-    return report;
-  }
-  const live = new Set((await store.typegg.list()).map((r) => r.donation_id));
-  const cutoff = Date.parse(deps.now()) - SWEEP_MIN_AGE_SECONDS * 1000;
-  const doomed = listed.objects.filter((o) => {
+  if (listed.truncated) return skip("list_truncated", `more than ${LIST_MAX} objects under typegg/donations/ (or the listing was cut short); deleted none`);
+  const rows = await store.typegg.list();
+  const currentOf = new Map(rows.map((r) => [r.typegg_user_id, r.donation_id]));
+
+  interface Folder { typeggUserId: string; donationId: string; keys: string[]; newest: number }
+  const folders = new Map<string, Folder>();
+  for (const o of listed.objects) {
     const parsed = parseDonationKey(o.key);
+    if (parsed === null) continue;
+    const id = `${parsed.typeggUserId}/${parsed.donationId}`;
+    const f = folders.get(id) ?? { typeggUserId: parsed.typeggUserId, donationId: parsed.donationId, keys: [], newest: -Infinity };
+    f.keys.push(o.key);
     const modified = Date.parse(o.lastModified);
-    return parsed !== null && !live.has(parsed.donationId) && !Number.isNaN(modified) && modified < cutoff;
-  });
-  if (doomed.length > SWEEP_MAX_DELETES) {
-    report.sweepSkipped = "too_many";
-    console.error(`akldb-alarm: typegg-sweep: ${doomed.length} unreferenced objects under typegg/donations/ (more than ${SWEEP_MAX_DELETES}); deleted none, check the database before deleting by hand`);
+    // an unreadable LastModified counts as brand new: never old enough to sweep
+    f.newest = Math.max(f.newest, Number.isNaN(modified) ? Infinity : modified);
+    folders.set(id, f);
+  }
+  if (folders.size === 0) {
+    log();
     return report;
   }
-  for (const o of doomed) {
-    try {
-      await objects.delete(o.key);
-      report.swept++;
-    } catch (e) {
-      report.failed++;
-      // handled: still unreferenced next run, so the next sweep retries it; the alarm line names it
-      console.error(`akldb-alarm: typegg-orphan: typegg/${o.key}: ${e instanceof Error ? e.message : String(e)}`);
+  if (rows.length === 0) return skip("no_rows", `${folders.size} folders under typegg/donations/ and no donation row at all; deleted none, check the database`);
+
+  const cutoff = Date.parse(deps.now()) - SWEEP_MIN_AGE_SECONDS * 1000;
+  const unreferenced = [...folders.values()].filter((f) => currentOf.get(f.typeggUserId) !== f.donationId && f.newest < cutoff);
+  const allowed = Math.min(SWEEP_MAX_DELETES, Math.max(SWEEP_MIN_ALLOWED, Math.floor(folders.size * SWEEP_MAX_UNREFERENCED_SHARE)));
+  if (unreferenced.length > allowed) {
+    return skip("too_many", `${unreferenced.length} of ${folders.size} folders under typegg/donations/ are unreferenced (more than ${allowed}); deleted none, check the database before deleting by hand`);
+  }
+
+  const held: string[] = [];
+  for (const f of unreferenced) {
+    const current = currentOf.get(f.typeggUserId);
+    if (current === undefined || f.donationId > current) {
+      held.push(`typegg/donations/${f.typeggUserId}/${f.donationId}/ (${current === undefined ? "no donation row" : `newer than ${current}`})`);
+      continue;
+    }
+    // Re-check the pause right before deleting: a restore that started since the check above has written its marker.
+    if ((await store.typegg.sweepPause()) !== null) return skip("paused", "a restore started during the sweep; deleted no more");
+    for (const key of f.keys) {
+      try {
+        await objects.delete(key);
+        report.swept++;
+      } catch (e) {
+        report.failed++;
+        // handled: still superseded next run, so the next sweep retries it; the alarm line names it
+        console.error(`akldb-alarm: typegg-orphan: typegg/${key}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
   }
-  if (report.drained + report.swept + report.kept + report.failed > 0) console.log(`typegg-reconcile: ${JSON.stringify(report)}`);
+  if (held.length > 0) {
+    report.held = held.length;
+    console.error(`akldb-alarm: typegg-sweep: ${held.length} unreferenced folders the sweep never deletes (check by hand): ${held.slice(0, 20).join(", ")}${held.length > 20 ? ", ..." : ""}`);
+  }
+  log();
   return report;
 }
 

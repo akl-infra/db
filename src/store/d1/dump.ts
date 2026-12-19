@@ -162,7 +162,9 @@ const TABLE_ORDER_DELETE = [
   "discord_users", // [LDB-D10]: dumped (approved WPM typists' names) and restored below; discord_users_head moves by its triggers
   "typegg_uploads", // [LDB-TG10]: private expiring staging rows; never dumped
   "typegg_donations", // [LDB-TG10]: dumped (metadata) and restored below; typegg_head moves by its triggers
-  "typegg_trash", // [LDB-TG14]: pending deletes of objects in the bucket the dump came from; never dumped (the reconcile's sweep still finds them)
+  // NOT typegg_trash, typegg_withdrawals or typegg_state (migrations/0043, 0044): operational, never dumped, and KEPT
+  // across a restore -- pending deletes still have to happen, a withdrawal must outlive a restore of an older dump
+  // (LDB-TG16), and the sweep's pause marker is set by the restore itself (below)
   "auth_cache",
   "ratelimit",
   "nonces", // never dumped (replay guard, <=300s lifetime by construction -- 09 §2.5); deleted here too so a restore starts with no history of recent requests
@@ -214,6 +216,11 @@ function chunkedInserts(
 // `restoreInto` below re-`prepare()`s each one directly.
 export function restoreSql(dump: Dump): string[] {
   const statements: string[] = [];
+
+  // [LDB-TG14] FIRST, before anything is deleted: pause the TypeGG reconcile's sweep. A restore is many batches, so the
+  // nightly sweep could otherwise run against a half-restored (or older) typegg_donations; the reconcile turns 'restore'
+  // into a pause of SWEEP_PAUSE_AFTER_RESTORE_SECONDS from the first run that sees it (this renderer has no clock).
+  statements.push("INSERT INTO typegg_state (key, value) VALUES ('sweep_pause', 'restore') ON CONFLICT (key) DO UPDATE SET value = excluded.value");
 
   for (const table of TABLE_ORDER_DELETE) statements.push(`DELETE FROM ${table}`);
 
@@ -482,7 +489,11 @@ export function restoreSql(dump: Dump): string[] {
   // The inserts move `typegg_head` by its trigger (the `GET /v1/typegg/donations`
   // ETag validator), which only ever has to change, never to match. The files
   // these rows point at are not part of a restore: a rehost onto another
-  // bucket serves 404s for them until they are copied over.
+  // bucket serves 404s for them until they are copied over. [LDB-TG16] A row
+  // of a donor who withdrew after this dump was written (a withdrawal in
+  // typegg_withdrawals, which the restore keeps, naming that donation or a
+  // newer one of that user) is skipped by migrations/0044's trigger, row by
+  // row inside each INSERT, so a restore can never bring a withdrawn donor back.
   statements.push(
     ...chunkedInserts(
       "INSERT INTO typegg_donations",

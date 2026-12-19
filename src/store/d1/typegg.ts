@@ -1,6 +1,7 @@
 // D1 implementation of `TypeggStore` (src/store/port.ts; docs/decisions/34-typegg-donations.md): the ONLY file that
-// reads or writes `typegg_uploads`, `typegg_donations`, `typegg_head` (migrations/0042) and `typegg_trash`
-// (migrations/0043), apart from the dump's pager and restore (store/d1/dump.ts). The swap is one batch: the conditional
+// reads or writes `typegg_uploads`, `typegg_donations`, `typegg_head` (migrations/0042), `typegg_trash` (migrations/0043,
+// 0044), `typegg_withdrawals` and `typegg_state` (migrations/0044), apart from the dump's pager and restore
+// (store/d1/dump.ts). The swap is one batch: the conditional
 // upsert of the user's single row, then the upload's consumption and the previous files' pending deletes, both
 // conditional on the swap having landed -- deterministic SQL over the database's own state, so a re-executed unit (the
 // shim, SH5) decides the same way.
@@ -79,7 +80,11 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
         await uploads.run();
         return false;
       }
-      const [gone] = await db.batch([
+      const [, gone] = await db.batch([
+        // [LDB-TG16] the withdrawal itself, under the delete's own condition (so exactly when the row goes), for a later restore
+        db
+          .prepare("INSERT OR IGNORE INTO typegg_withdrawals (donation_id, typegg_user_id, withdrawn_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ?2 AND donation_id = ?1)")
+          .bind(donationId, typeggUserId, nowIso),
         db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId),
         uploads,
         // [LDB-TG14] that donation's files become pending deletes in the same unit (never a current donation's)
@@ -94,12 +99,28 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
       await db.batch(keys.map((key) => db.prepare(`INSERT OR IGNORE INTO typegg_trash (key, created_at) SELECT ?1, ?2 WHERE ${NOT_LIVE}`).bind(key, nowIso)));
     },
     async trashed(limit) {
-      const { results } = await db.prepare("SELECT key, created_at FROM typegg_trash ORDER BY created_at ASC, key ASC LIMIT ?").bind(limit).all<TypeggTrashRow>();
+      // [LDB-TG14] rotating: tried_at NULL (never tried) sorts first in SQLite, then the least recently tried
+      const { results } = await db
+        .prepare("SELECT key, created_at, attempts, tried_at FROM typegg_trash ORDER BY tried_at ASC, created_at ASC, key ASC LIMIT ?")
+        .bind(limit)
+        .all<TypeggTrashRow>();
       return results;
     },
     async untrash(keys) {
       if (keys.length === 0) return;
       await db.batch(keys.map((key) => db.prepare("DELETE FROM typegg_trash WHERE key = ?").bind(key)));
+    },
+    async retryLater(keys, nowIso) {
+      if (keys.length === 0) return;
+      await db.batch(keys.map((key) => db.prepare("UPDATE typegg_trash SET attempts = attempts + 1, tried_at = ? WHERE key = ?").bind(nowIso, key)));
+    },
+    async sweepPause() {
+      const row = await db.prepare("SELECT value FROM typegg_state WHERE key = 'sweep_pause'").first<{ value: string }>();
+      return row?.value ?? null;
+    },
+    async setSweepPause(value) {
+      if (value === null) await db.prepare("DELETE FROM typegg_state WHERE key = 'sweep_pause'").run();
+      else await db.prepare("INSERT INTO typegg_state (key, value) VALUES ('sweep_pause', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(value).run();
     },
     async pruneUploads(beforeIso) {
       const res = await db.prepare("DELETE FROM typegg_uploads WHERE expires_at < ?").bind(beforeIso).run();
