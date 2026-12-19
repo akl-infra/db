@@ -135,7 +135,9 @@ resurrecting donor data:
   ones BEFORE it inserts any donation, so the trigger also holds on a FRESH
   database -- a disaster rehost, where nothing was kept -- and for a dump
   whose donations were read just before a withdrawal and its retired ids
-  just after (no event guards that, LDB-ST2). `scripts/rehost.mjs` refuses a
+  just after (no event guards that, LDB-ST2): the dump reads the retired
+  ids strictly after the last donations page, never alongside it, so they
+  cover every row it holds. `scripts/rehost.mjs` refuses a
   dump that carries donations but no retired ids (written before this)
   unless `--accept-missing-retired`. What no dump can hold is a retirement
   made after the newest dump: a restore in place keeps it; a database lost
@@ -216,7 +218,9 @@ typegg write and the file redirect answer `503 typegg_unavailable`.
 restore, and so does `typegg_retired` (retired donation ids only, never a
 user id; see Restores). File bodies are never in the dump, and neither are upload rows. A
 restore onto another bucket keeps the rows, whose file links then 404 until
-the files are copied; a bundle of the files themselves is a later step.
+the files are copied. The portal, not akldb, builds the clean files and a
+nightly bundle of all the files (in its own bucket); akldb already accepts
+both file kinds, `raw` and `clean`.
 
 ## Invariants
 

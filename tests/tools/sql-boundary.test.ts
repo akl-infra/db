@@ -41,6 +41,8 @@ const D1_ONLY = [
   "tests/api/stress.test.ts",
   // [LDB-ST2] wraps the D1 binding to interleave a real write between two table reads of a dump.
   "tests/api/dump-settle.test.ts",
+  // [LDB-TG17] wraps the D1 binding the same way, to land a withdrawal between a dump's donations and retired-id reads.
+  "tests/api/typegg.test.ts",
 ];
 
 function walk(dir: string): string[] {

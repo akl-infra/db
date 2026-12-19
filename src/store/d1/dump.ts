@@ -86,7 +86,7 @@ async function pageCommentLikes(db: D1Database): Promise<CommentLikeDbRow[]> {
 export function d1DumpStore(db: D1Database): DumpStore {
   return {
     async tables() {
-      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations, typegg_retired] = await Promise.all([
+      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, [typegg_donations, typegg_retired]] = await Promise.all([
         pageBySingleKey<LayoutDbRow>(db, "layouts", "id"),
         pageByCompositeKey<FormatDbRow>(db, "layout_formats", "layout_id", "lineage"),
         pageByCompositeKey<LayoutRevDbRow>(db, "layout_revs", "layout_id", "n"),
@@ -104,10 +104,14 @@ export function d1DumpStore(db: D1Database): DumpStore {
         pageCommentLikes(db),
         // [LDB-D10] the name columns; `updated_at` is never dumped
         pageBySingleKey<DiscordUserDbRow>(db, "discord_users", "id", "id, username, global_name"),
-        // [LDB-TG10] metadata rows only; the files live under typegg/ in the bucket and are never read here
-        pageBySingleKey<TypeggDonationDbRow>(db, "typegg_donations", "typegg_user_id"),
-        // [LDB-TG17] retired donation ids, the one column (no user id exists to leak)
-        pageBySingleKey<TypeggRetiredDbRow>(db, "typegg_retired", "donation_id", "donation_id"),
+        // [LDB-TG10] metadata rows only; the files live under typegg/ in the bucket and are never read here.
+        // [LDB-TG17] then the retired donation ids, the one column (no user id exists to leak), read strictly AFTER the
+        // donations pager's last page: no event guards these two (LDB-ST2), and a withdrawal or replace landing between
+        // the reads must find its retired id in the dump beside the row read before it, so a restore (onto a fresh
+        // database too) skips that row. Read in parallel, the retired ids could predate a row they should cover.
+        pageBySingleKey<TypeggDonationDbRow>(db, "typegg_donations", "typegg_user_id").then(
+          async (donations) => [donations, await pageBySingleKey<TypeggRetiredDbRow>(db, "typegg_retired", "donation_id", "donation_id")] as const,
+        ),
       ]);
       // migrations/0041: `name_fold` is derived from `name` (restore recomputes it), so the dump
       // never carries it: the dump format, the frozen seed and every consumer stay byte-identical.
@@ -492,7 +496,9 @@ export function restoreSql(dump: Dump): string[] {
   // [LDB-TG17] migrations/0045: the dump's retired donation ids BEFORE its
   // donations, so the trigger below skips a retired donation's row on ANY
   // database -- a fresh one too (a disaster rehost), not only in place, where
-  // the kept rows already did. Added to the kept rows (the table is never
+  // the kept rows already did -- and for a row read just before a withdrawal or
+  // replace, because `tables()` reads the retired ids only after the last
+  // donations page, so they cover every row the dump holds. Added to the kept rows (the table is never
   // deleted above; a retirement is never undone), so an older dump restored
   // after a newer one still keeps the newer one's. Absent from a dump written
   // before 0045 (`?? []`). A dump written by the unreleased 0044 code carried
