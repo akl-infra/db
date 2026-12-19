@@ -155,7 +155,12 @@ export function violations(t: Json, stage: string, extra: Json = {}): string[] {
     const hasTls = ofType("AWS::S3::BucketPolicy").some(([, bp]) => bp.Properties.Bucket.Ref === id && statements(bp.Properties.PolicyDocument).some((s) => s.Effect === "Deny" && s.Condition?.Bool?.["aws:SecureTransport"] === "false"));
     if (!hasTls) v.push(`${id}: no TLS-only bucket policy`);
     for (const rule of p.LifecycleConfiguration?.Rules ?? []) {
-      if ("ExpirationInDays" in rule || "ExpirationDate" in rule) v.push(`${id}: lifecycle rule ${rule.Id} expires current objects`);
+      // [LDB-TG11] the one exception: uncommitted TypeGG staging uploads, after a day.
+      const typeggStaging = rule.Prefix === "typegg/staging/" && rule.ExpirationInDays === 1 && !("ExpirationDate" in rule);
+      if (("ExpirationInDays" in rule || "ExpirationDate" in rule) && !typeggStaging) v.push(`${id}: lifecycle rule ${rule.Id} expires current objects`);
+      // A prefixed rule is a TypeGG rule; nothing else may be scoped to a prefix (it would shorten what snap/dumps/log keep).
+      const prefix = rule.Prefix ?? rule.Filter?.Prefix;
+      if (prefix !== undefined && !String(prefix).startsWith("typegg/")) v.push(`${id}: lifecycle rule ${rule.Id} is scoped outside typegg/`);
     }
     const noncurrent = (p.LifecycleConfiguration?.Rules ?? []).find((x: Json) => x.NoncurrentVersionExpiration);
     if (noncurrent?.NoncurrentVersionExpiration?.NoncurrentDays !== 35) v.push(`${id}: noncurrent versions do not expire after 35 days`);
@@ -249,11 +254,13 @@ export function violations(t: Json, stage: string, extra: Json = {}): string[] {
         const okJobs = s.Sid === "InvokeJobs" && r?.["Fn::Sub"] === "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:akldb-${Stage}-jobs:live";
         if (!okFn && !okSched && !okJobs) v.push(`${name}: lambda:InvokeFunction on something other than the live alias (or the jobs function)`);
       }
-      // Objects: read and write the three prefixes, delete only the log spill prefix.
+      // Objects: read and write the three prefixes, delete only the log spill prefix -- plus the one TypeGG statement
+      // (LDB-TG11), which reads, writes and deletes exactly typegg/staging/ and typegg/donations/.
       const bucket = "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}";
-      if (arr(s.Action).includes("s3:DeleteObject") && (arr(s.Action).length !== 1 || JSON.stringify(s.Resource) !== JSON.stringify({ "Fn::Sub": `${bucket}/log/*` }))) v.push(`${name}: s3:DeleteObject on something other than log/*`);
-      if (arr(s.Action).some((a: string) => a === "s3:GetObject" || a === "s3:PutObject")) {
-        const got = arr(s.Resource).map((x) => x?.["Fn::Sub"]).sort();
+      const got = arr(s.Resource).map((x) => x?.["Fn::Sub"]).sort();
+      const typeggObjects = JSON.stringify(got) === JSON.stringify(["donations", "staging"].map((p2) => `${bucket}/typegg/${p2}/*`)) && JSON.stringify(arr(s.Action).slice().sort()) === JSON.stringify(["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
+      if (arr(s.Action).includes("s3:DeleteObject") && !typeggObjects && (arr(s.Action).length !== 1 || JSON.stringify(s.Resource) !== JSON.stringify({ "Fn::Sub": `${bucket}/log/*` }))) v.push(`${name}: s3:DeleteObject on something other than log/*`);
+      if (arr(s.Action).some((a: string) => a === "s3:GetObject" || a === "s3:PutObject") && !typeggObjects) {
         if (JSON.stringify(got) !== JSON.stringify(["dumps", "log", "snap"].map((p2) => `${bucket}/${p2}/*`).sort())) v.push(`${name}: object access is not exactly snap/, dumps/ and log/`);
       }
     }

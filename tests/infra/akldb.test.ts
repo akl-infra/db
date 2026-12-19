@@ -349,7 +349,7 @@ describe("jobs function and object access (AX1)", () => {
     const stmts = (stage: string) => policyDocs(resolveStage(t, stage).resources).flatMap(([n, d]) => (n.startsWith("ApiRole") ? (d.Statement as Json[]) : []));
     const bucket = "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}";
     for (const s of stages) {
-      const del = stmts(s).filter((x) => list(x.Action).includes("s3:DeleteObject"));
+      const del = stmts(s).filter((x) => list(x.Action).includes("s3:DeleteObject") && x.Sid !== "TypeggObjects"); // TypeggObjects: LDB-TG11 below
       expect(del.map((x) => x.Sid)).toEqual(["LogSpillCleanup"]);
       expect(del[0]!.Action).toBe("s3:DeleteObject");
       expect(del[0]!.Resource).toEqual({ "Fn::Sub": `${bucket}/log/*` });
@@ -363,6 +363,43 @@ describe("jobs function and object access (AX1)", () => {
     const w = clone(t);
     w.Resources.ApiRole.Properties.Policies[0].PolicyDocument.Statement.find((x: Json) => x.Sid === "LogSpillCleanup").Resource = { "Fn::Sub": `${bucket}/*` };
     expect(violations(w, "prod").some((x) => /s3:DeleteObject on something other than log\/\*/.test(x))).toBe(true);
+  });
+});
+
+describe("TypeGG donation objects (TG11)", () => {
+  const bucket = "arn:aws:s3:::akldb-${Stage}-data-${AWS::AccountId}";
+  const typeggStmt = (tt: Json) => (tt.Resources.ApiRole.Properties.Policies[0].PolicyDocument.Statement as Json[]).find((x) => x.Sid === "TypeggObjects");
+
+  it("[LDB-TG11] the api reads, writes and deletes exactly typegg/staging/ and typegg/donations/, and nothing else gains a delete", () => {
+    for (const s of stages) {
+      const stmts = policyDocs(resolveStage(t, s).resources).flatMap(([n, d]) => (n.startsWith("ApiRole") ? (d.Statement as Json[]) : []));
+      const tg = stmts.find((x) => x.Sid === "TypeggObjects")!;
+      expect([...tg.Action].sort()).toEqual(["s3:DeleteObject", "s3:GetObject", "s3:PutObject"]);
+      expect(tg.Resource.map((r: Json) => r["Fn::Sub"]).sort()).toEqual([`${bucket}/typegg/donations/*`, `${bucket}/typegg/staging/*`]);
+      expect(stmts.filter((x) => list(x.Action).includes("s3:DeleteObject")).map((x) => x.Sid).sort()).toEqual(["LogSpillCleanup", "TypeggObjects"]);
+      expect(violations(t, s)).toEqual([]);
+    }
+    const wide = clone(t);
+    typeggStmt(wide).Resource = [{ "Fn::Sub": `${bucket}/typegg/*` }];
+    expect(violations(wide, "prod").some((x) => /s3:DeleteObject on something other than log\/\*/.test(x))).toBe(true);
+    const snap = clone(t);
+    typeggStmt(snap).Resource.push({ "Fn::Sub": `${bucket}/snap/*` });
+    expect(violations(snap, "prod").some((x) => /s3:DeleteObject on something other than log\/\*/.test(x))).toBe(true);
+  });
+
+  it("[LDB-TG7] [LDB-TG11] staged uploads expire after a day, old typegg/ versions after a day; snap/, dumps/ and log/ keep their 35 days", () => {
+    for (const id of ["DataBucket", "DataBucketDev"]) {
+      const rules = t.Resources[id].Properties.LifecycleConfiguration.Rules as Json[];
+      expect(rules.find((r) => r.Id === "typegg-staging-expiry")).toEqual({ Id: "typegg-staging-expiry", Status: "Enabled", Prefix: "typegg/staging/", ExpirationInDays: 1 });
+      expect(rules.find((r) => r.Id === "typegg-noncurrent")).toEqual({ Id: "typegg-noncurrent", Status: "Enabled", Prefix: "typegg/", NoncurrentVersionExpiration: { NoncurrentDays: 1 }, ExpiredObjectDeleteMarker: true });
+      expect(rules[0]).toEqual({ Id: "expire-noncurrent", Status: "Enabled", NoncurrentVersionExpiration: { NoncurrentDays: 35 } });
+    }
+    const m = clone(t);
+    m.Resources.DataBucket.Properties.LifecycleConfiguration.Rules.find((r: Json) => r.Id === "typegg-staging-expiry").Prefix = "typegg/";
+    expect(violations(m, "prod").some((x) => /typegg-staging-expiry expires current objects/.test(x))).toBe(true);
+    const d = clone(t);
+    d.Resources.DataBucket.Properties.LifecycleConfiguration.Rules.find((r: Json) => r.Id === "typegg-noncurrent").Prefix = "dumps/";
+    expect(violations(d, "prod").some((x) => /typegg-noncurrent is scoped outside typegg\//.test(x))).toBe(true);
   });
 });
 
@@ -686,7 +723,9 @@ describe("logs never expire (AX5)", () => {
 
   it("[LDB-AX5] nothing else here expires current data: dumps and snapshots stay, only overwritten versions go after 35 days", () => {
     const rules = resolveStage(t, "prod").resources.DataBucket.Properties.LifecycleConfiguration.Rules as Json[];
-    expect(rules.some((r) => "ExpirationInDays" in r || "ExpirationDate" in r)).toBe(false);
+    // The one rule that expires current objects is TypeGG's uncommitted staging uploads (LDB-TG7/TG11); none touches snap/, dumps/ or log/.
+    expect(rules.filter((r) => "ExpirationInDays" in r || "ExpirationDate" in r).map((r) => r.Prefix)).toEqual(["typegg/staging/"]);
+    expect(rules.filter((r) => r.Prefix !== undefined || r.Filter !== undefined).every((r) => String(r.Prefix ?? r.Filter?.Prefix).startsWith("typegg/"))).toBe(true);
     expect(rules.find((r) => r.NoncurrentVersionExpiration).NoncurrentVersionExpiration.NoncurrentDays).toBe(35);
   });
 });
