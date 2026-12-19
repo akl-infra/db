@@ -341,7 +341,13 @@ export interface TypeggDonationRow {
 }
 
 /**
- * The one module over `typegg_uploads`, `typegg_donations` and `typegg_head` (D1: store/d1/typegg.ts;
+ * A TypeGG object waiting to be deleted (`typegg_trash`, migrations/0043): operational, never dumped. `key` is relative
+ * to the bucket's `typegg/` prefix (`donations/<user>/<donationId>/<kind>.ndjson.gz`).
+ */
+export interface TypeggTrashRow { key: string; created_at: string }
+
+/**
+ * The one module over `typegg_uploads`, `typegg_donations`, `typegg_head` and `typegg_trash` (D1: store/d1/typegg.ts;
  * docs/decisions/34-typegg-donations.md). The verbs and their checks live in core/typegg.ts.
  */
 export interface TypeggStore {
@@ -360,11 +366,26 @@ export interface TypeggStore {
   /**
    * atomic. The swap: write `row` as the user's ONE current donation (insert, or replace the previous one) and consume
    * the upload -- only if the upload is still there for that user and unexpired at `nowIso`, AND the user's current
-   * donation is still `previousDonationId` (null = none). false = nothing written (the caller lost a race or the upload expired).
+   * donation is still `previousDonationId` (null = none) -- and, only when the swap landed, record `trash` (the previous
+   * donation's file keys) as pending deletes at `nowIso`. false = nothing written (the caller lost a race or the upload expired).
    */
-  commit(r: { row: TypeggDonationRow; uploadId: string; nowIso: string; previousDonationId: string | null }): Promise<boolean>;
-  /** atomic. Delete the user's donation if it is still `donationId` (null = the caller saw none: no donation row is touched), and every staged upload of theirs. Answers whether a donation row went. */
-  withdraw(typeggUserId: string, donationId: string | null): Promise<boolean>;
+  commit(r: { row: TypeggDonationRow; uploadId: string; nowIso: string; previousDonationId: string | null; trash: string[] }): Promise<boolean>;
+  /**
+   * atomic. Delete the user's donation if it is still `donationId` (null = the caller saw none: no donation row is touched),
+   * and every staged upload of theirs; record `trash` (that donation's file keys) as pending deletes at `nowIso` unless a
+   * donation with that id is current (when the row did not go because ANOTHER donation is current, its keys are still
+   * not live: recording them is harmless). Answers whether a donation row went.
+   */
+  withdraw(typeggUserId: string, donationId: string | null, trash: string[], nowIso: string): Promise<boolean>;
+  /**
+   * atomic. Record keys as pending deletes (a key already pending keeps its row). Here and in commit/withdraw, a key
+   * under a CURRENT donation's folder (`donations/<user>/<donationId>/`) is never recorded.
+   */
+  trash(keys: string[], nowIso: string): Promise<void>;
+  /** strong, read. Up to `limit` pending deletes, oldest first (created_at, then key). */
+  trashed(limit: number): Promise<TypeggTrashRow[]>;
+  /** atomic. Forget pending deletes (their objects are gone, or belong to a current donation). */
+  untrash(keys: string[]): Promise<void>;
   /** single. Drop upload rows that expired before `beforeIso`; answers how many. */
   pruneUploads(beforeIso: string): Promise<number>;
 }
