@@ -70,25 +70,62 @@ inline deletes clear the rows of the files that went. A row is never written
 for a key under a current donation's folder (the SQL checks it). The nightly
 job set (`core/nightly.ts`) runs `typegg-reconcile` (`reconcileTypegg`):
 
-1. drain: delete each pending key unless its donation id is current (then
-   just forget the row: an ambiguous commit landed after all), and clear the
-   rows of the deletes that went;
+1. drain: up to 500 pending rows, never-tried first and then the least
+   recently tried (migrations/0044's `attempts`/`tried_at`, so rows whose
+   deletes keep failing rotate behind newer ones instead of starving them):
+   delete each pending key unless its donation id is current (then just
+   forget the row: an ambiguous commit landed after all), clear the rows of
+   the deletes that went, and note the failures;
 2. sweep: list `typegg/donations/` (ListObjectsV2, the role's existing
-   bucket-wide `DataList` grant) and delete every object whose donation id no
-   row holds and whose LastModified is more than a day old (a commit copies
-   seconds before its swap). It deletes nothing, and raises an
-   `akldb-alarm: typegg-sweep:` line, when the listing was cut short (more
-   than 20,000 objects) or more than 100 objects look unreferenced -- a
-   stale or empty database must never wipe the bucket.
+   bucket-wide `DataList` grant; a page that says it is truncated but gives
+   no continuation token counts as truncated) and group it by folder
+   (`<user>/<donationId>/`). Only an OLD folder (its newest object more than
+   a day old: a commit copies seconds before its swap) whose donation id is
+   OLDER than the same user's current donation id is deleted -- it was
+   superseded (ULIDs sort by time). A folder whose user has no row, or whose
+   id is newer than the user's row (a commit that never landed; a table
+   restored from an older dump), is never deleted by the sweep: it is named
+   in one `akldb-alarm: typegg-sweep:` line for a person to look at. The
+   whole sweep deletes nothing, with an alarm line, when the listing was cut
+   short (more than 20,000 objects), when there is no donation row at all
+   while folders exist, or when the old unreferenced folders are more than
+   10% of the listed folders (at least one is always allowed) or more than
+   100 -- a stale, partial or empty database must never wipe the bucket.
 
 Staged objects are not recorded: the `typegg-staging-expiry` lifecycle rule
 deletes them after a day. `typegg_trash` is operational, like
 `typegg_uploads`: it is never dumped (its keys name objects of the bucket
-the source ran on), and a restore empties it; the sweep finds whatever a
-restore forgot. A restore from an OLDER dump drops the newer donations' rows,
-and the sweep then deletes their files a day later: that is the restored
-state (those donations no longer exist), so a rehost that wants them back
-must restore them before that.
+the source ran on), and a restore KEEPS it -- the deletes still have to
+happen.
+
+### Restores (migrations/0044)
+
+A restore is many batches (chunks of 100 statements), so it is not atomic,
+and it may restore an OLDER dump. Three things keep it from losing or
+resurrecting donor data:
+
+- Its first statement, before any delete, writes the sweep's pause marker
+  (`typegg_state.sweep_pause = 'restore'`). The reconcile turns it into a
+  pause of three days from the first run that sees it, and re-checks it
+  before each folder it deletes, so neither a restore in progress, nor one
+  that died midway, nor the days after one (time to copy files back or
+  restore again) ever sees the sweep run against a half-restored or older
+  table. The drain still runs: pending deletes are removals somebody asked
+  for.
+- Every withdrawal is recorded (`typegg_withdrawals`: donation id, user,
+  when) in the withdraw's own batch, never dumped and kept by a restore. A
+  `BEFORE INSERT` trigger on `typegg_donations` skips (`RAISE(IGNORE)`) any
+  row whose donation id is not newer than a withdrawal recorded for the same
+  user, row by row inside each INSERT -- so restoring a dump written before
+  a donor withdrew never brings them back, even half-way. A re-donation
+  after a withdrawal has a newer id and is unaffected. The records are kept
+  indefinitely (a user id and a donation id each, no username).
+- The sweep never deletes a folder newer than its user's (restored) row, so
+  the files of donations made after an older dump stay in the bucket, held
+  with an alarm, until a person restores the newer state or deletes them by
+  hand. The older rows' own files are gone if they were replaced since
+  (their deletes ran at the time): those donors' downloads 404 until they
+  donate again.
 
 Reads are public: `GET /v1/typegg/donations` (every current donation,
 newest first, ETag'd on `typegg_head.version`, which triggers move on every
@@ -146,5 +183,5 @@ the files are copied; a bundle of the files themselves is a later step.
 
 ## Invariants
 
-LDB-TG1..LDB-TG15 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
+LDB-TG1..LDB-TG16 (`INVARIANTS.md`), tested in `tests/api/typegg.test.ts`,
 `tests/platform/typegg-s3.test.ts` and `tests/infra/akldb.test.ts`.
