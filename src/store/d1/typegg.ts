@@ -60,16 +60,17 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
           .prepare("DELETE FROM typegg_uploads WHERE id = ? AND EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?)")
           .bind(r.uploadId, row.typegg_user_id, row.donation_id),
       ]);
-      return swap!.meta.changes === 1;
+      return (swap!.meta.changes ?? 0) > 0; // > 0, not === 1: D1 counts the typegg_head trigger's row too
     },
     async withdraw(typeggUserId, donationId) {
-      const [gone] = await db.batch([
-        donationId === null
-          ? db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ?").bind(typeggUserId)
-          : db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId),
-        db.prepare("DELETE FROM typegg_uploads WHERE typegg_user_id = ?").bind(typeggUserId),
-      ]);
-      return gone!.meta.changes === 1;
+      const uploads = db.prepare("DELETE FROM typegg_uploads WHERE typegg_user_id = ?").bind(typeggUserId);
+      // null: the caller saw no donation, so none is deleted -- one committed meanwhile keeps its row AND its files
+      if (donationId === null) {
+        await uploads.run();
+        return false;
+      }
+      const [gone] = await db.batch([db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId), uploads]);
+      return (gone!.meta.changes ?? 0) > 0; // the trigger's row counts too (see commit)
     },
     async pruneUploads(beforeIso) {
       const res = await db.prepare("DELETE FROM typegg_uploads WHERE expires_at < ?").bind(beforeIso).run();
