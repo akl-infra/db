@@ -65,8 +65,10 @@ insert, swap and delete) and `GET /v1/typegg/donations/:username/:kind`, a
 ## Who may write: the service lane
 
 The donor is a TypeGG user, not a Discord user, so these writes take no
-Discord actor. The portal is a registered client (Ed25519, `auth/client.ts`)
-holding the new EXTRA cap `typegg:donate`, and it signs these three requests
+Discord actor. The portal is a registered SERVICE client (Ed25519,
+`auth/client.ts`): its caps are `typegg:donate` and nothing else -- no scope
+cap (`act-as-user`/`act-as-owner-only`), no other extra cap; registration
+refuses a service cap beside anything (`400 /caps`). It signs these three requests
 with no `X-Akl-Actor` header (the signing string's actor line is empty). The
 signature, the timestamp window and the nonce work exactly as on the acting
 lane.
@@ -75,8 +77,13 @@ lane.
 three routes, exact match) and nothing else: only a request to one of them
 with a client signature, no actor and no bearer takes the service lane.
 Everything else resolves an actor as before, and a typegg write reached that
-way is refused by the route (`403 missing_cap`): a Discord user, an admin, a
-client without the cap, or the portal signing as a person. The portal
+way is refused by the route (`403 missing_cap`): a Discord user, an admin, or
+a scope-cap client. The acting lane itself refuses the portal: a client
+holding a service cap -- or, fail-closed, any client with no scope cap --
+that signs WITH `X-Akl-Actor` is `403 actor_not_allowed` on every route,
+before its nonce is spent, so a leaked portal key can never act as a Discord
+user, its owner included. (Before this, the portal had to carry a scope cap
+to pass registration, which let its key act on the acting lane.) The portal
 proves the donor's identity itself (TypeGG OAuth, on its own server); the
 cap is akldb's trust in the portal.
 

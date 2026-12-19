@@ -7,7 +7,7 @@ import type { Store } from "../store/port";
 import { destructiveBudgetKey, destructiveThreshold, DESTRUCTIVE_WINDOW_SECONDS } from "./destructive-budget";
 import { badRequest, notFound } from "./errors";
 import { appendAdmin } from "./events";
-import { base64UrlToBytes, EXTRA_CAPS, parseCaps, SCOPE_CAPS } from "../auth/client";
+import { base64UrlToBytes, EXTRA_CAPS, parseCaps, SCOPE_CAPS, SERVICE_CAPS } from "../auth/client";
 import type { Clock } from "./time";
 import { ulid } from "ulidx";
 import { toStore, type StoreArg } from "../store/arg";
@@ -15,20 +15,31 @@ import { toStore, type StoreArg } from "../store/arg";
 const OWNER_ID_RE = /^\d{17,20}$/;
 
 // LEDGER.md L4: `caps` is a comma-separated set now (`auth/client.ts`'s
-// `parseCaps`/`SCOPE_CAPS`/`EXTRA_CAPS`) -- exactly ONE scope cap
-// (mutually exclusive: whom the client may act as) plus zero or more
-// extra caps (additive: `feed:wait` the first one). `"act-as-owner-only"`
-// alone, or `"act-as-owner-only,feed:wait"`, are both valid; `"feed:wait"`
-// alone (no scope cap) or two scope caps together are not.
+// `parseCaps`/`SCOPE_CAPS`/`EXTRA_CAPS`). Two shapes are valid:
+//   - an ACTING client: exactly ONE scope cap (mutually exclusive: whom the
+//     client may act as) plus zero or more non-service extra caps
+//     (`"act-as-owner-only"`, `"act-as-owner-only,feed:wait"`);
+//   - a SERVICE client [LDB-TG1]: service caps (`SERVICE_CAPS`,
+//     `"typegg:donate"`) and nothing else -- no scope cap, so it can never act
+//     for a Discord user, and no other extra cap.
+// `"feed:wait"` alone, two scope caps, or a service cap beside anything else
+// are not.
 function validateCaps(raw: string): string | null {
   const tokens = parseCaps(raw);
   const scopeTokens = tokens.filter((t) => (SCOPE_CAPS as string[]).includes(t));
+  const serviceTokens = tokens.filter((t) => (SERVICE_CAPS as string[]).includes(t));
   const unknown = tokens.filter((t) => !(SCOPE_CAPS as string[]).includes(t) && !(EXTRA_CAPS as string[]).includes(t));
-  if (scopeTokens.length !== 1) {
-    return `caps must name exactly one of ${SCOPE_CAPS.join(", ")}, plus any of ${EXTRA_CAPS.join(", ")}`;
-  }
   if (unknown.length > 0) {
     return `caps names unknown capability/ies: ${unknown.join(", ")}`;
+  }
+  if (serviceTokens.length > 0) {
+    if (serviceTokens.length !== tokens.length || new Set(tokens).size !== tokens.length) {
+      return `a service client's caps name only service caps (${SERVICE_CAPS.join(", ")}), each once, and no scope or other cap`;
+    }
+    return null;
+  }
+  if (scopeTokens.length !== 1) {
+    return `caps must name exactly one of ${SCOPE_CAPS.join(", ")}, plus any of ${EXTRA_CAPS.filter((c) => !(SERVICE_CAPS as string[]).includes(c)).join(", ")}; or only service caps (${SERVICE_CAPS.join(", ")})`;
   }
   return null;
 }
@@ -62,7 +73,8 @@ export interface RegisterClientBody {
 }
 
 // `pubkey` must decode to exactly the raw 32-byte Ed25519 public key (10 C1
-// §4); `caps` exactly one scope cap plus any extra caps (LEDGER.md L4);
+// §4); `caps` exactly one scope cap plus any extra caps (LEDGER.md L4), or
+// service caps only (LDB-TG1);
 // `owner_user_id` Discord-id shaped. Bad-request `param` names the
 // offending field, JSON-pointer style, like every other write schema in
 // this service.

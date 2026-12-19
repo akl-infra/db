@@ -44,8 +44,10 @@ Five additive routes (docs/decisions/34-typegg-donations.md; `docs/adoption.md` 
   lastRaceAt, segments, files: {raw: {bytes, sha256}, clean?}, cleanEngine, createdAt}]}`, newest first.
 - `GET /v1/typegg/donations/:username/:kind` (public) → 302 to a 5-minute presigned download.
 
-The three writes take no Discord actor: only a registered client holding the new extra cap `typegg:donate`, signing
-with no `X-Akl-Actor` header (the signing string's actor line is empty), reaches them (`403 missing_cap` otherwise).
+The three writes take no Discord actor: only a registered SERVICE client, whose caps are the new `typegg:donate` and
+nothing else, signing with no `X-Akl-Actor` header (the signing string's actor line is empty), reaches them (`403
+missing_cap` otherwise). `POST /v1/admin/clients` accepts `caps: "typegg:donate"` alone (beside any other cap it is
+`400`), and the acting lane answers `403 actor_not_allowed` to a client holding a service cap or no scope cap.
 Writes for one TypeGG user are limited to 20 an hour (`429 rate_limited`, `scope: "typegg_user"`). New error codes:
 `missing_cap`, `upload_expired`, `upload_mismatch`, `unknown_layout_rev`, `invalid_alts`, `donation_conflict`,
 `typegg_unavailable` (503, a host without the bucket). The dump gains `typegg_donations` (metadata rows, never a

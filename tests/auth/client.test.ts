@@ -8,7 +8,7 @@
 // `via: client:<id>`.
 import { SELF, env, store, testStore } from "../harness";
 import { beforeAll, describe, expect, it } from "vitest";
-import { hasCap, parseCaps, pruneNonces, scopeCapOf, verifyClientRequest } from "../../src/auth/client";
+import { hasCap, holdsServiceCap, parseCaps, pruneNonces, scopeCapOf, verifyClientRequest } from "../../src/auth/client";
 import { fixedClock } from "../../src/core/time";
 import {
   generateKeyPair,
@@ -427,6 +427,29 @@ describe("[LDB-A5] act-as-owner-only refuses a foreign actor, accepts the owner"
     await expect(verifyClientRequest(store, NOW, strangerReq, new Uint8Array(0), {})).rejects.toMatchObject({
       body: { error: "actor_not_allowed", actor: stranger, owner },
     });
+  });
+});
+
+describe("[LDB-TG1] the acting lane refuses a service client and a client with no scope cap (fail-closed)", () => {
+  it("a typegg:donate client (alone, or beside a scope cap) and a row with no scope cap get actor_not_allowed, even as their owner, and spend no nonce", async () => {
+    const owner = "888888888888888881";
+    for (const caps of ["typegg:donate", "act-as-owner-only,typegg:donate", "act-as-user,typegg:donate", "feed:wait", ""]) {
+      const { privateKey, pubkeyB64url } = await generateKeyPair();
+      const clientId = uniqueId("client-service-acting");
+      await seedClient(store, NOW, { id: clientId, pubkeyB64url, ownerUserId: owner, caps });
+      const nonce = crypto.getRandomValues(new Uint8Array(16));
+      const headers = await signHeaders({ privateKey, clientId, actor: owner, method: "POST", pathWithQuery: "/v1/layouts", timestamp: Math.floor(new Date(BASE_TS_ISO).getTime() / 1000), nonce });
+      const req = new Request("https://example.com/v1/layouts", { method: "POST", headers });
+      await expect(verifyClientRequest(store, NOW, req, new Uint8Array(0), {}), JSON.stringify(caps)).rejects.toMatchObject({ body: { error: "actor_not_allowed", actor: owner, owner } });
+      expect(await testStore.rows("nonces", { client_id: clientId }), JSON.stringify(caps)).toEqual([]);
+    }
+  });
+
+  it("holdsServiceCap reads the service caps out of a caps string", () => {
+    expect(holdsServiceCap("typegg:donate")).toBe(true);
+    expect(holdsServiceCap("act-as-user, typegg:donate")).toBe(true);
+    expect(holdsServiceCap("act-as-user,feed:wait,read-only")).toBe(false);
+    expect(holdsServiceCap("")).toBe(false);
   });
 });
 
