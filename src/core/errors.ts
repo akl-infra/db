@@ -424,7 +424,7 @@ export function magicEdited(client: string): ApiError {
   });
 }
 
-export function rateLimited(limit: number, windowSeconds: number, retryAfter: number, scope: "actor" | "client"): ApiError {
+export function rateLimited(limit: number, windowSeconds: number, retryAfter: number, scope: "actor" | "client" | "typegg_user"): ApiError {
   return new ApiError(
     429,
     {
@@ -460,4 +460,59 @@ export function readOnly(): ApiError {
     },
     { "Retry-After": String(READ_ONLY_RETRY_AFTER_SECONDS) },
   );
+}
+
+// --- TypeGG donations (docs/decisions/34-typegg-donations.md, LDB-TG1..) ---
+
+// [LDB-TG1] A typegg write route asked by anyone but a client holding the
+// service cap, on the service lane: a Discord bearer, a client without the
+// cap, or a client that sent an `X-Akl-Actor`.
+export function missingCap(cap: string): ApiError {
+  return new ApiError(403, {
+    error: "missing_cap",
+    message: `this route needs a registered client holding the '${cap}' cap, signing without X-Akl-Actor`,
+    cap,
+  });
+}
+
+// The host has no typegg object store (the Workers platform).
+export function typeggUnavailable(): ApiError {
+  return new ApiError(503, { error: "typegg_unavailable", message: "TypeGG donation files are not available on this host" });
+}
+
+// [LDB-TG7] The staged upload's 15 minutes are over (or it was already used): start again with POST /v1/typegg/uploads.
+export function uploadExpired(uploadId: string): ApiError {
+  return new ApiError(409, { error: "upload_expired", message: `upload '${uploadId}' has expired or was already committed`, uploadId });
+}
+
+// [LDB-TG3] A staged object is missing, or its size or checksum is not what the upload declared. Nothing was changed.
+export function uploadMismatch(files: { kind: string; problem: "missing" | "size" | "checksum" }[]): ApiError {
+  return new ApiError(409, {
+    error: "upload_mismatch",
+    message: "the staged files are not what the upload declared",
+    files,
+  });
+}
+
+// [LDB-TG3] A segment names a layout id or spark revision akldb does not hold. Nothing was changed.
+export function unknownLayoutRev(segments: number[]): ApiError {
+  return new ApiError(422, {
+    error: "unknown_layout_rev",
+    message: "a segment names a layout or revision that does not exist",
+    segments,
+  });
+}
+
+// [LDB-TG3] A custom segment's alts are not valid spark/1 alts on that layout revision. Nothing was changed.
+export function invalidAlts(segment: number, message: string): ApiError {
+  return new ApiError(422, { error: "invalid_alts", message, segment });
+}
+
+// [LDB-TG4] Another commit or withdraw for the same TypeGG user landed first. Nothing was changed by this one.
+export function donationConflict(typeggUserId: string): ApiError {
+  return new ApiError(409, {
+    error: "donation_conflict",
+    message: `the donation of TypeGG user '${typeggUserId}' changed while this request ran; try again`,
+    typeggUserId,
+  });
 }

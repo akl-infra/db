@@ -111,6 +111,8 @@ const validateReviewApprove = v.validateReviewApprove as ValidateFunction<Review
 const validateReviewReject = v.validateReviewReject as ValidateFunction<ReviewDecisionBody>;
 const validateReviewReopen = v.validateReviewReopen as ValidateFunction<{ status: "approved" | "rejected" | "superseded"; review_version: number }>;
 const validateWpmDiscordMessage = v.validateWpmDiscordMessage as ValidateFunction<WpmDiscordMessageBody>;
+const validateTypeggUpload = v.validateTypeggUpload as ValidateFunction<TypeggUploadBody>;
+const validateTypeggDonation = v.validateTypeggDonation as ValidateFunction<TypeggDonationBody>;
 
 /** ajv's own errorsText for one error (`body/name must be string`), without importing ajv. */
 const errorText = (e: ErrorObject): string => `body${e.instancePath} ${e.message}`;
@@ -221,3 +223,30 @@ export interface WpmDiscordMessageBody {
 export function parseWpmDiscordMessageBody(body: unknown): WpmDiscordMessageBody {
   return checkBody(validateWpmDiscordMessage, body);
 }
+
+// docs/decisions/34-typegg-donations.md (LDB-TG2): the portal's two write bodies.
+export interface TypeggUploadBody {
+  typeggUserId: string;
+  files: { kind: "raw" | "clean"; bytes: number; sha256: string }[];
+}
+export interface TypeggSegmentBody {
+  layoutId: string;
+  layoutRev: number;
+  from: string;
+  to: string | null;
+  board: "rowstag" | "ortho";
+  altsMode: "none" | "layout" | "custom" | "many";
+  alts?: unknown[];
+}
+export interface TypeggDonationBody {
+  uploadId: string;
+  typeggUserId: string;
+  username: string;
+  races: number;
+  firstRaceAt: string | null;
+  lastRaceAt: string | null;
+  segments: TypeggSegmentBody[];
+  cleanEngine?: string;
+}
+export const parseTypeggUploadBody = (body: unknown): TypeggUploadBody => checkBody(validateTypeggUpload, body);
+export const parseTypeggDonationBody = (body: unknown): TypeggDonationBody => checkBody(validateTypeggDonation, body);

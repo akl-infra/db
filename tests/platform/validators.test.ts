@@ -51,6 +51,24 @@ const CORPUS: Record<(typeof NAMES)[number], unknown[]> = {
     { guild_id: 5, channel_id: SNOWFLAKE, message_id: SNOWFLAKE },
     { channel_id: SNOWFLAKE, message_id: SNOWFLAKE },
   ],
+  validateTypeggUpload: [
+    { typeggUserId: "u_1", files: [{ kind: "raw", bytes: 10, sha256: "a".repeat(64) }] },
+    { typeggUserId: "u_1", files: [{ kind: "raw", bytes: 10, sha256: "a".repeat(64) }, { kind: "clean", bytes: 1, sha256: "b".repeat(64) }] },
+    { typeggUserId: "u 1", files: [{ kind: "raw", bytes: 10, sha256: "a".repeat(64) }] },
+    { typeggUserId: "u", files: [] },
+    { typeggUserId: "u", files: [{ kind: "raw", bytes: 0, sha256: "a".repeat(64) }] },
+    { typeggUserId: "u", files: [{ kind: "raw", bytes: 536870913, sha256: "a".repeat(64) }] },
+    { typeggUserId: "u", files: [{ kind: "zip", bytes: 1, sha256: "A".repeat(64) }] },
+    { typeggUserId: "u", files: [{ kind: "raw", bytes: 1, sha256: "a".repeat(64) }], extra: 1 },
+  ],
+  validateTypeggDonation: [
+    { uploadId: "01J0000000000000000000000A", typeggUserId: "u", username: "Ann", races: 3, firstRaceAt: null, lastRaceAt: null, segments: [] },
+    { uploadId: "01J0000000000000000000000A", typeggUserId: "u", username: "Ann", races: 3, firstRaceAt: "2026-01-01T00:00:00Z", lastRaceAt: null, segments: [{ layoutId: "01J0000000000000000000000A", layoutRev: 1, from: "2026-01-01", to: null, board: "ortho", altsMode: "custom", alts: [] }], cleanEngine: "e1" },
+    { uploadId: "x", typeggUserId: "u", username: "Ann", races: 3, firstRaceAt: null, lastRaceAt: null, segments: [] },
+    { uploadId: "01J0000000000000000000000A", typeggUserId: "u", username: "", races: -1, firstRaceAt: null, lastRaceAt: null, segments: [] },
+    { uploadId: "01J0000000000000000000000A", typeggUserId: "u", username: "Ann", races: 3, firstRaceAt: null, lastRaceAt: null, segments: [{ layoutId: "x", layoutRev: 0, from: "2026", to: null, board: "ansi", altsMode: "x" }] },
+    { uploadId: "01J0000000000000000000000A", typeggUserId: "u", username: "Ann", races: 3, segments: [] },
+  ],
 };
 
 // Values drawn from every kind the keywords look at: types, lengths (including astral characters), digit runs around the
@@ -142,6 +160,8 @@ describe("precompiled validators (RP5)", () => {
       validateWpm: parsers.parseWpmBody, validateWpmOnBehalf: parsers.parseWpmOnBehalfBody, validateDiscordUsersRefresh: parsers.parseDiscordUsersRefreshBody,
       validateReviewApprove: parsers.parseReviewApproveBody, validateReviewReject: parsers.parseReviewRejectBody, validateReviewReopen: parsers.parseReviewReopenBody,
       validateWpmDiscordMessage: parsers.parseWpmDiscordMessageBody,
+      validateTypeggUpload: parsers.parseTypeggUploadBody,
+      validateTypeggDonation: parsers.parseTypeggDonationBody,
     };
     expect(Object.keys(parse).sort()).toEqual([...NAMES].sort());
     const outcome = (fn: () => unknown): unknown => {

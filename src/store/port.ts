@@ -322,6 +322,53 @@ export interface DiscordUserStore {
   missingWpmUsers(limit: number): Promise<{ ids: string[]; total: number }>;
 }
 
+/** A staged TypeGG upload (`typegg_uploads`, migrations/0042): private, short-lived, never dumped. */
+export interface TypeggUploadRow { id: string; typegg_user_id: string; files_json: string; via: string; created_at: string; expires_at: string }
+
+/** A TypeGG user's current donation (`typegg_donations`, migrations/0042): public, dumped. JSON columns as strings. */
+export interface TypeggDonationRow {
+  typegg_user_id: string;
+  donation_id: string;
+  username: string;
+  races: number;
+  first_race_at: string | null;
+  last_race_at: string | null;
+  segments_json: string;
+  files_json: string;
+  clean_engine: string | null;
+  via: string;
+  created_at: string;
+}
+
+/**
+ * The one module over `typegg_uploads`, `typegg_donations` and `typegg_head` (D1: store/d1/typegg.ts;
+ * docs/decisions/34-typegg-donations.md). The verbs and their checks live in core/typegg.ts.
+ */
+export interface TypeggStore {
+  /** single. A new staged upload. */
+  insertUpload(row: TypeggUploadRow): Promise<void>;
+  /** strong, read. */
+  upload(id: string): Promise<TypeggUploadRow | null>;
+  /** strong, read. The user's current donation. */
+  current(typeggUserId: string): Promise<TypeggDonationRow | null>;
+  /** strong, read. The newest donation published under `username` (ASCII case-insensitive), or null. */
+  byUsername(username: string): Promise<TypeggDonationRow | null>;
+  /** strong, read. Every current donation, newest first (created_at desc, then user id). */
+  list(): Promise<TypeggDonationRow[]>;
+  /** strong, read. `typegg_head.version`: moves on every insert, update and delete of a donation (the list's ETag validator). */
+  version(): Promise<number>;
+  /**
+   * atomic. The swap: write `row` as the user's ONE current donation (insert, or replace the previous one) and consume
+   * the upload -- only if the upload is still there for that user and unexpired at `nowIso`, AND the user's current
+   * donation is still `previousDonationId` (null = none). false = nothing written (the caller lost a race or the upload expired).
+   */
+  commit(r: { row: TypeggDonationRow; uploadId: string; nowIso: string; previousDonationId: string | null }): Promise<boolean>;
+  /** atomic. Delete the user's donation if it is still `donationId` (null = whatever it is), and every staged upload of theirs. Answers whether a donation row went. */
+  withdraw(typeggUserId: string, donationId: string | null): Promise<boolean>;
+  /** single. Drop upload rows that expired before `beforeIso`; answers how many. */
+  pruneUploads(beforeIso: string): Promise<number>;
+}
+
 export interface WpmStore {
   /** strong, read. Without notified_at. D1: wpm.ts loadSubmission. */
   get(id: string): Promise<WpmSubmissionRow | null>;
@@ -663,6 +710,7 @@ export interface Store {
   readonly links: LinkStore;
   readonly wpm: WpmStore;
   readonly discordUsers: DiscordUserStore;
+  readonly typegg: TypeggStore;
   readonly comments: CommentStore;
   readonly review: ReviewStore;
   readonly modqueue: ModqueueStore;

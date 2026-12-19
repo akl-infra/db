@@ -6,6 +6,7 @@ import type { Bindings } from "../env";
 import { systemClock, type Clock } from "../core/time";
 import { createD1Store } from "../store/d1";
 import type { BlobStore, Platform, ResponseCache } from "./port";
+import type { TypeggObjects } from "./typegg";
 
 function r2Blobs(bucket: R2Bucket): BlobStore {
   return {
@@ -39,12 +40,20 @@ const edgeCache: ResponseCache = {
   },
 };
 
+/** Test-only: `env.TEST_TYPEGG_OBJECTS` (a MemoryTypeggObjects) stands in for the typegg bucket. Absent in production. */
+export function typeggHatch(env: Bindings): { typegg?: TypeggObjects } {
+  const t = (env as unknown as { TEST_TYPEGG_OBJECTS?: TypeggObjects }).TEST_TYPEGG_OBJECTS;
+  return t === undefined ? {} : { typegg: t };
+}
+
 /** The platform for one request (or one scheduled run) on Workers. */
 export function workersPlatform(env: Bindings, ctx: { waitUntil(p: Promise<unknown>): void } | undefined): Platform {
   const now: Clock = (env as unknown as { TEST_CLOCK?: Clock }).TEST_CLOCK ?? systemClock;
   return {
     store: createD1Store(env.DB),
     blobs: r2Blobs(env.DUMPS),
+    // No typegg bucket on Workers (production is AWS): only the test-only hatch, like TEST_CLOCK, gives the routes one.
+    ...typeggHatch(env),
     cache: edgeCache,
     config: env,
     now,
