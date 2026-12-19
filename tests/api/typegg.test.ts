@@ -9,7 +9,7 @@ import { ulid } from "ulidx";
 import { app } from "../../src/index";
 import { commitWrite, type CommitInput } from "../../src/core/events";
 import { buildDumpChecked } from "../../src/dump/write";
-import { restoreSql } from "../../src/store/d1/dump";
+import { d1DumpStore, restoreSql } from "../../src/store/d1/dump";
 import { STATE_TABLES } from "../../src/replica/shadow/apply";
 import { DUMP_TABLES } from "../../src/replica/shadow/checksum";
 import { MemoryTypeggObjects } from "../../src/platform/typegg";
@@ -1403,6 +1403,67 @@ describe("the dump restores (TG10)", () => {
       errors.mockRestore();
       // leave the database as the newest state had it (its retired ids included)
       if (newest !== undefined) await store.dump.restore(newest);
+      await store.typegg.setSweepPause(null);
+    }
+  });
+
+  it("[LDB-TG17] the dump reads the retired ids strictly after the last donations page: a withdrawal landing between the two reads leaves the donor's row in the dump WITH its retired id, so a restore onto a fresh database never publishes them", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    let after: Dump | undefined;
+    try {
+      const w = newUser();
+      const wd = (await (await commit(w, await stage(w))).json()) as DonationWire;
+      // A D1 binding whose `.all()` lets the test act around a read: the withdrawal lands right after the donations
+      // page holding w's row was read, and (were the retired read already under way, as with a parallel read) only once
+      // that read is done -- the interleaving the ordering has to survive. No timers: the hook is the interleaving.
+      type Stmt = { bind: (...a: unknown[]) => Stmt; all: (...a: unknown[]) => Promise<unknown> } & Record<string, unknown>;
+      let retiredRead: Promise<unknown> | null = null;
+      let fired = 0;
+      const onAll = async (sql: string, run: () => Promise<unknown>): Promise<unknown> => {
+        if (/FROM typegg_retired/.test(sql)) return (retiredRead = run());
+        if (fired === 0 && /FROM typegg_donations/.test(sql)) {
+          const page = (await run()) as { results: { typegg_user_id: string }[] };
+          if (!page.results.some((r) => r.typegg_user_id === w)) return page;
+          fired++;
+          if (retiredRead !== null) await retiredRead;
+          expect((await send("DELETE", `/v1/typegg/donations/${w}`)).status).toBe(204);
+          return page;
+        }
+        return run();
+      };
+      const wrap = (st: Stmt, sql: string): Stmt =>
+        new Proxy(st, {
+          get(t, k) {
+            if (k === "bind") return (...a: unknown[]) => wrap(t.bind(...a), sql);
+            if (k === "all") return (...a: unknown[]) => onAll(sql, () => t.all(...a));
+            const v = t[k as string];
+            return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+          },
+        });
+      const db = (env as unknown as { DB: Record<string, unknown> & { prepare: (s: string) => Stmt } }).DB;
+      const hooked = new Proxy(db, {
+        get(t, k) {
+          if (k === "prepare") return (sql: string) => wrap(t.prepare(sql), sql);
+          const v = t[k as string];
+          return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+        },
+      }) as unknown as D1Database;
+
+      const raced = (await buildDumpChecked(bindings, clock, { ...store, dump: d1DumpStore(hooked) })).dump;
+      expect(fired).toBe(1);
+      // the row was read before the withdrawal; its retired id, read after, is in the same dump
+      expect(raced.typegg_donations.find((r) => r.typegg_user_id === w)?.donation_id).toBe(wd.donationId);
+      expect(raced.typegg_retired.map((r) => r.donation_id)).toContain(wd.donationId);
+
+      after = (await buildDumpChecked(bindings, clock, store)).dump;
+      // a fresh database (no retired ids of its own): the withdrawn donor stays out
+      await testStore.remove("typegg_retired", {});
+      await store.dump.restore(raced);
+      expect(await testStore.rows("typegg_donations", { typegg_user_id: w })).toEqual([]);
+      expect((await list()).donations.some((x) => x.typeggUserId === w)).toBe(false);
+    } finally {
+      errors.mockRestore();
+      if (after !== undefined) await store.dump.restore(after);
       await store.typegg.setSweepPause(null);
     }
   });
