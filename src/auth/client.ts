@@ -14,6 +14,7 @@ import {
   actorNotAllowed,
   badSignature,
   clientReadOnly,
+  missingCap,
   clientRevoked,
   clientSuspended,
   replay,
@@ -36,9 +37,14 @@ const LAST_SEEN_GRANULARITY_MS = 60 * 60 * 1000;
 // one). Stored as one TEXT column, e.g. `"act-as-owner-only,feed:wait"` --
 // no migration needed, the column already held a single scope-cap string.
 export type ScopeCap = "act-as-user" | "act-as-owner-only";
-export type ExtraCap = "feed:wait" | "read-only";
+// `typegg:donate` (docs/decisions/34-typegg-donations.md, LDB-TG1): the TypeGG
+// portal's cap. It is a SERVICE cap: it reaches exactly the three typegg write
+// routes, on the service lane (`verifyServiceClientRequest` below, no
+// `X-Akl-Actor`), and grants nothing anywhere else.
+export type ExtraCap = "feed:wait" | "read-only" | ServiceCap;
+export type ServiceCap = "typegg:donate";
 export const SCOPE_CAPS: readonly ScopeCap[] = ["act-as-user", "act-as-owner-only"];
-export const EXTRA_CAPS: readonly ExtraCap[] = ["feed:wait", "read-only"];
+export const EXTRA_CAPS: readonly ExtraCap[] = ["feed:wait", "read-only", "typegg:donate"];
 
 export function parseCaps(raw: string): string[] {
   return raw
@@ -128,29 +134,33 @@ export async function bodyHash(bodyBytes: Uint8Array): Promise<string> {
   return bytesToBase64Url(await sha256(bodyBytes));
 }
 
-// The seven steps of 10 C1 §4, in order. `request` supplies method/url/
-// headers only -- its body is never read here (`bodyBytes` already is it).
-export async function verifyClientRequest(
-  dbArg: StoreArg,
+// Steps 1-4 of 10 C1 §4, shared by both lanes that sign: the headers, the
+// client row, the clock and the signature. `actorRaw` is the `X-Akl-Actor`
+// header on the user-acting lane, and `""` on the service lane (which sends
+// none: the signing string's actor line is then empty). Writes nothing.
+async function authenticateClient(
+  store: ReturnType<typeof toStore>,
   now: Clock,
   request: Request,
   bodyBytes: Uint8Array,
-  deps: ClientDeps = {},
-): Promise<Actor> {
-  const store = toStore(dbArg);
+  deps: ClientDeps,
+  lane: "actor" | "service",
+): Promise<{ client: NonNullable<Awaited<ReturnType<ReturnType<typeof toStore>["auth"]["client"]>>>; actorRaw: string; nonceRaw: string }> {
   // Step 1: headers, all-or-nothing shape-checked.
   const clientId = request.headers.get("X-Akl-Client");
   const timestampRaw = request.headers.get("X-Akl-Timestamp");
   const nonceRaw = request.headers.get("X-Akl-Nonce");
-  const actorRaw = request.headers.get("X-Akl-Actor");
+  const actorHeader = request.headers.get("X-Akl-Actor");
   const signatureRaw = request.headers.get("X-Akl-Signature");
-  if (clientId === null || timestampRaw === null || nonceRaw === null || actorRaw === null || signatureRaw === null) {
+  if (clientId === null || timestampRaw === null || nonceRaw === null || signatureRaw === null) {
     throw badSignature();
   }
+  // [LDB-TG1] The service lane carries no actor at all; the actor lane needs a Discord id.
+  if (lane === "service" ? actorHeader !== null : actorHeader === null || !ACTOR_RE.test(actorHeader)) throw badSignature();
+  const actorRaw = actorHeader ?? "";
   if (!TIMESTAMP_RE.test(timestampRaw)) throw badSignature();
   const nonceBytes = base64UrlToBytes(nonceRaw);
   if (nonceBytes === null || nonceBytes.length !== 16) throw badSignature();
-  if (!ACTOR_RE.test(actorRaw)) throw badSignature();
   const sigBytes = base64UrlToBytes(signatureRaw);
   if (sigBytes === null || sigBytes.length !== 64) throw badSignature();
 
@@ -185,6 +195,21 @@ export async function verifyClientRequest(
   const verify = deps.verify ?? defaultVerify;
   const ok = pubkeyBytes !== null && (await verify(pubkeyBytes, sigBytes, new TextEncoder().encode(message)));
   if (!ok) throw badSignature();
+  return { client, actorRaw, nonceRaw };
+}
+
+// The seven steps of 10 C1 §4, in order. `request` supplies method/url/
+// headers only -- its body is never read here (`bodyBytes` already is it).
+export async function verifyClientRequest(
+  dbArg: StoreArg,
+  now: Clock,
+  request: Request,
+  bodyBytes: Uint8Array,
+  deps: ClientDeps = {},
+): Promise<Actor> {
+  const store = toStore(dbArg);
+  // Steps 1-4.
+  const { client, actorRaw, nonceRaw } = await authenticateClient(store, now, request, bodyBytes, deps, "actor");
 
   // Step 4b (decision 31): a `read-only` client may send only GET and HEAD.
   // After the signature (a forged request can't probe a client's caps), before
@@ -239,6 +264,41 @@ export async function verifyClientRequest(
     // lane -- the signed request already names the client unambiguously.
     source_client: `client:${client.id}`,
     client_caps: client.caps,
+  };
+}
+
+// [LDB-TG1] The service lane (docs/decisions/34-typegg-donations.md): a signed
+// request with NO `X-Akl-Actor` (the signing string's actor line is empty),
+// from a client holding `cap`. It acts for no Discord user: the actor it
+// answers has `service: cap`, `user_id` `client:<id>` (the write rate limit's
+// key), never admin, never banned, and no `authors` row is written. Only
+// `auth/actor.ts`'s `requireActorOnWrites` calls it, and only for the routes
+// `SERVICE_ROUTES` (auth/service.ts) names. Steps 1-4 as above; the cap is
+// checked after the signature (a forged request can't probe caps) and before
+// the nonce (a refused request writes nothing).
+export async function verifyServiceClientRequest(
+  dbArg: StoreArg,
+  now: Clock,
+  request: Request,
+  bodyBytes: Uint8Array,
+  cap: ServiceCap,
+  deps: ClientDeps = {},
+): Promise<Actor> {
+  const store = toStore(dbArg);
+  const { client, nonceRaw } = await authenticateClient(store, now, request, bodyBytes, deps, "service");
+  if (!hasCap(client.caps, cap)) throw missingCap(cap);
+  if (hasCap(client.caps, "read-only") && request.method !== "GET" && request.method !== "HEAD") throw clientReadOnly(request.method);
+  if (!(await store.auth.insertNonce(client.id, nonceRaw, now()))) throw replay();
+  deps.onVerified?.(client.id);
+  return {
+    user_id: `client:${client.id}`,
+    name: `client:${client.id}`,
+    via: `client:${client.id}`,
+    admin: false,
+    banned: false,
+    source_client: `client:${client.id}`,
+    client_caps: client.caps,
+    service: cap,
   };
 }
 

@@ -226,6 +226,70 @@ export const wpmDiscordMessageSchema = {
   },
 } as const;
 
+// docs/decisions/34-typegg-donations.md (LDB-TG2): the TypeGG portal's two
+// write bodies. The shapes are pinned here; what needs more than a shape
+// (unique kinds, `raw` present, dates in order, alts only for custom, the
+// layout revisions existing) is `core/typegg.ts`'s job.
+const TYPEGG_USER_ID = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])" } as const;
+const SHA256_HEX = { type: "string", pattern: "^[0-9a-f]{64}(?![\\s\\S])" } as const;
+const ISO_DATE = { type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])" } as const;
+export const typeggUploadSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["typeggUserId", "files"],
+  properties: {
+    typeggUserId: TYPEGG_USER_ID,
+    files: {
+      type: "array",
+      minItems: 1,
+      maxItems: 2,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["kind", "bytes", "sha256"],
+        properties: {
+          kind: { type: "string", enum: ["raw", "clean"] },
+          bytes: { type: "integer", minimum: 1, maximum: 536870912 },
+          sha256: SHA256_HEX,
+        },
+      },
+    },
+  },
+} as const;
+
+export const typeggDonationSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["uploadId", "typeggUserId", "username", "races", "firstRaceAt", "lastRaceAt", "segments"],
+  properties: {
+    uploadId: { type: "string", pattern: "^[0-9A-HJKMNP-TV-Z]{26}(?![\\s\\S])" },
+    typeggUserId: TYPEGG_USER_ID,
+    username: { type: "string", minLength: 1, maxLength: 64 },
+    races: { type: "integer", minimum: 0, maximum: 100000000 },
+    firstRaceAt: { type: ["string", "null"], minLength: 1, maxLength: 40 },
+    lastRaceAt: { type: ["string", "null"], minLength: 1, maxLength: 40 },
+    segments: {
+      type: "array",
+      maxItems: 1000,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["layoutId", "layoutRev", "from", "to", "board", "altsMode"],
+        properties: {
+          layoutId: { type: "string", pattern: "^[0-9A-HJKMNP-TV-Z]{26}(?![\\s\\S])" },
+          layoutRev: { type: "integer", minimum: 1, maximum: 1000000000 },
+          from: ISO_DATE,
+          to: { type: ["string", "null"], pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?![\\s\\S])" },
+          board: { type: "string", enum: ["rowstag", "ortho"] },
+          altsMode: { type: "string", enum: ["none", "layout", "custom", "many"] },
+          alts: { type: "array", maxItems: 1000 },
+        },
+      },
+    },
+    cleanEngine: { type: "string", minLength: 1, maxLength: 64 },
+  },
+} as const;
+
 /**
  * Every body schema, by the name of its validator in validators.generated.ts. `scripts/build-validators.mjs` compiles this
  * map at build time (ajv standalone) and tests/platform/validators.test.ts compiles it at run time to prove the generated
@@ -251,4 +315,6 @@ export const SCHEMAS = {
   validateReviewReject: reviewRejectSchema,
   validateReviewReopen: reviewReopenSchema,
   validateWpmDiscordMessage: wpmDiscordMessageSchema,
+  validateTypeggUpload: typeggUploadSchema,
+  validateTypeggDonation: typeggDonationSchema,
 } as const;

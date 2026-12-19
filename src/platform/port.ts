@@ -6,6 +6,7 @@
 // platform/node.ts (P2/P3).
 import type { Clock } from "../core/time";
 import type { Store } from "../store/port";
+import type { TypeggObjects } from "./typegg";
 
 /** A stored blob (an R2 object today, S3 later). `httpEtag` is the quoted ETag the object is served with. */
 export interface BlobObject {
@@ -50,6 +51,11 @@ export interface PlatformConfig {
 export interface Platform {
   readonly store: Store;
   readonly blobs: BlobStore;
+  /**
+   * The TypeGG donation files (`typegg/` in the data bucket, platform/typegg.ts; docs/decisions/34-typegg-donations.md).
+   * Absent where the host has no such bucket (Workers): the typegg routes then answer `503 typegg_unavailable`.
+   */
+  readonly typegg?: TypeggObjects;
   readonly cache: ResponseCache;
   readonly config: PlatformConfig;
   /** ISO-8601 now; tests inject a fake (TEST_CLOCK). */

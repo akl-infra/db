@@ -295,6 +295,7 @@ export function createLambdaHandler(opts: LambdaOptions): LambdaHandler {
   const platform = createNodePlatform({
     d1: (e) => e.DB,
     blobs: aws.dumps,
+    ...(aws.typegg !== undefined ? { typegg: aws.typegg } : {}),
     cache: lruResponseCache(),
     ...(jobsFn !== undefined && jobsFn !== "" ? { handOff: (job: "discord") => aws.invokeAsync(jobsFn, { akldb: job }) } : {}),
   });

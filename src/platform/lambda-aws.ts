@@ -4,6 +4,8 @@
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import type { BlobObject, BlobStore } from "./port";
+import type { TypeggObjects } from "./typegg";
+import { createTypeggS3 } from "./typegg-s3";
 
 export interface AwsCredentials {
   accessKeyId: string;
@@ -21,6 +23,8 @@ export interface Aws {
   invokeAsync(functionName: string, payload: unknown): Promise<void>;
   /** The data bucket, under the `dumps/` prefix. */
   dumps: BlobStore;
+  /** The data bucket, under the `typegg/` prefix (TypeGG donation files, platform/typegg.ts). Optional so test fakes need not carry it. */
+  typegg?: TypeggObjects;
 }
 
 export interface AwsOptions {
@@ -82,6 +86,7 @@ export function createAws(o: AwsOptions): Aws {
 
   return {
     dumps,
+    typegg: createTypeggS3({ bucket: o.bucket, region: o.region, credentials: o.credentials, ...(o.fetch !== undefined ? { fetch: o.fetch } : {}) }),
     async invokeAsync(functionName, payload) {
       const url = `https://lambda.${o.region}.amazonaws.com/2015-03-31/functions/${encodeURIComponent(functionName)}/invocations`;
       const res = await signed("lambda", url, {

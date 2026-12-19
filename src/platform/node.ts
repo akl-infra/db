@@ -14,6 +14,8 @@ import type { Replica } from "../replica/replica";
 import { createShimD1 } from "../store/shim/d1";
 import { createD1Store } from "../store/d1";
 import type { BlobObject, BlobStore, Platform, ResponseCache } from "./port";
+import type { TypeggObjects } from "./typegg";
+import { typeggHatch } from "./workers";
 
 /** An in-memory BlobStore (S3/R2 stand-in). `httpEtag` is the quoted md5, as R2 serves it. */
 export function memoryBlobs(): BlobStore & { readonly objects: ReadonlyMap<string, { bytes: Uint8Array; contentType: string }> } {
@@ -115,6 +117,8 @@ export interface NodePlatformOptions {
   d1?: (env: Bindings) => D1Database;
   /** Shared across requests, so a dump written by a job is served by the next request. Default: a new memory store. */
   blobs?: BlobStore;
+  /** The typegg bucket area (platform/typegg.ts). Default: none, unless the env carries the test-only TEST_TYPEGG_OBJECTS. */
+  typegg?: TypeggObjects;
   cache?: ResponseCache;
   ulid?: () => string;
   /** Outbound fetch. Default: the global fetch at call time (tests stub it). */
@@ -145,6 +149,7 @@ export function createNodePlatform(opts: NodePlatformOptions): PlatformFactory &
     return {
       store: createD1Store(database(env)),
       blobs,
+      ...(opts.typegg !== undefined ? { typegg: opts.typegg } : typeggHatch(env)),
       cache,
       config: env,
       now,

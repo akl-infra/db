@@ -37,6 +37,7 @@ import { likesRoute } from "./routes/likes";
 import { linksRoute } from "./routes/links";
 import { moderationRoute } from "./routes/moderation";
 import { wpmRoute } from "./routes/wpm";
+import { typeggRoute } from "./routes/typegg";
 import { writeRoute } from "./routes/write";
 
 const CACHE_CONTROL = "public, max-age=10";
@@ -334,6 +335,7 @@ app.route("/", writeRoute);
 app.route("/", likesRoute);
 app.route("/", linksRoute(authDeps));
 app.route("/", wpmRoute(authDeps));
+app.route("/", typeggRoute);
 app.route("/", commentsRoute(authDeps));
 app.route("/", adminRoute(authDeps));
 app.route("/", moderationRoute(authDeps));

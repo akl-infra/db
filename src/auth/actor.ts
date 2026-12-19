@@ -7,6 +7,8 @@ import type { MiddlewareHandler } from "hono";
 import type { Bindings } from "../env";
 import { banned as bannedError, invalidClientVersion } from "../core/errors";
 import { type AuthDeps, resolveActor } from "./discord";
+import { verifyServiceClientRequest, type ServiceCap } from "./client";
+import { serviceCapFor } from "./service";
 
 // `via` widens to the client lane (10 C1): `"discord"` from a Discord
 // bearer token, `` `client:${id}` `` from an Ed25519-signed request an
@@ -35,6 +37,11 @@ export interface Actor {
   // `wait=` gate reads this directly (`auth/client.ts`'s `hasCap`) rather
   // than re-querying `clients` a second time.
   client_caps?: string;
+  // [LDB-TG1] Set ONLY by `verifyServiceClientRequest` (auth/client.ts): the
+  // request came on the service lane from a client holding this cap, acting
+  // for no Discord user. The typegg write routes require it; nothing else
+  // reads it.
+  service?: ServiceCap;
 }
 
 export type ActorVariables = { actor: Actor; sourceVersion: string | null };
@@ -68,7 +75,16 @@ export function requireActorOnWrites(
     // `c.req`, not `c.req.raw`: the client lane (10 C1) hashes the body via
     // `c.req.arrayBuffer()`, which Hono caches on `c.req` -- reading the raw
     // Request's own stream here would leave nothing for that cache to reuse.
-    const actor = await resolveActor(c.env, c.req, deps);
+    // [LDB-TG1] The ONE exemption from the Discord actor: a route
+    // `serviceCapFor` names (the three typegg writes, auth/service.ts),
+    // asked on the service lane (a client signature, no `X-Akl-Actor`, no
+    // bearer). Anything else -- every other route, or these routes asked any
+    // other way -- resolves an actor exactly as before.
+    const cap = serviceCapFor(c.req.method, c.req.path);
+    const serviceLane = cap !== null && c.req.header("Authorization") === undefined && c.req.header("X-Akl-Client") !== undefined && c.req.header("X-Akl-Actor") === undefined;
+    const actor = serviceLane
+      ? await verifyServiceClientRequest(c.env.DB, deps.now, c.req.raw, new Uint8Array(await c.req.arrayBuffer()), cap, { ...deps, onVerified: (client) => c.env.AKLDB_OBSERVE?.({ client }) })
+      : await resolveActor(c.env, c.req, deps);
     // [LDB-MD1] §4.1: one line, covers every non-safe /v1/* route present
     // and future by placement (the same argument index.ts's 401 gate
     // makes) -- likes included, since this runs before every route

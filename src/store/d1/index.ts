@@ -18,6 +18,7 @@ import { d1ModqueueStore } from "./modqueue";
 import { d1OutboxStore } from "./outbox";
 import { d1ReviewStore } from "./review";
 import { d1StateStore } from "./state";
+import { d1TypeggStore } from "./typegg";
 import { d1WpmStore } from "./wpm";
 
 export function createD1Store(db: D1Database): Store {
@@ -33,6 +34,7 @@ export function createD1Store(db: D1Database): Store {
     links: d1LinkStore(db),
     wpm: d1WpmStore(db),
     discordUsers: d1DiscordUserStore(db),
+    typegg: d1TypeggStore(db),
     comments: d1CommentStore(db),
     review: d1ReviewStore(db),
     modqueue: d1ModqueueStore(db),
