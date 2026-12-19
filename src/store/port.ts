@@ -348,7 +348,7 @@ export interface TypeggDonationRow {
 export interface TypeggTrashRow { key: string; created_at: string; attempts: number; tried_at: string | null }
 
 /**
- * The one module over `typegg_uploads`, `typegg_donations`, `typegg_head`, `typegg_trash`, `typegg_withdrawals` and
+ * The one module over `typegg_uploads`, `typegg_donations`, `typegg_head`, `typegg_trash`, `typegg_retired` and
  * `typegg_state` (D1: store/d1/typegg.ts; docs/decisions/34-typegg-donations.md). The verbs and their checks live in
  * core/typegg.ts.
  */
@@ -369,24 +369,25 @@ export interface TypeggStore {
    * atomic. The swap: write `row` as the user's ONE current donation (insert, or replace the previous one) and consume
    * the upload -- only if the upload is still there for that user and unexpired at `nowIso`, AND the user's current
    * donation is still `previousDonationId` (null = none) -- and, only when the swap landed, record `trash` (the previous
-   * donation's file keys) as pending deletes at `nowIso`. false = nothing written (the caller lost a race or the upload expired).
+   * donation's file keys) as pending deletes at `nowIso` and retire the previous donation id (`typegg_retired`: the
+   * donation id alone, no user id or time). false = nothing written (the caller lost a race or the upload expired).
    */
   commit(r: { row: TypeggDonationRow; uploadId: string; nowIso: string; previousDonationId: string | null; trash: string[] }): Promise<boolean>;
   /**
    * atomic. Delete the user's donation if it is still `donationId` (null = the caller saw none: no donation row is touched),
    * and every staged upload of theirs; record `trash` (that donation's file keys) as pending deletes at `nowIso` unless a
    * donation with that id is current (when the row did not go because ANOTHER donation is current, its keys are still
-   * not live: recording them is harmless); and, only when the row went, record the withdrawal (`typegg_withdrawals`:
-   * user, donation id, `nowIso`), which a later restore honours (a restored row of that user whose donation id is not
-   * newer than a recorded withdrawal is never inserted). Answers whether a donation row went.
+   * not live: recording them is harmless); and, only when the row went, retire that donation id (`typegg_retired`: the
+   * donation id alone -- no user id, no time, nothing that tells a withdrawal from a replacement), which a later restore
+   * honours (a restored row whose donation id is retired is never inserted). Answers whether a donation row went.
    */
   withdraw(typeggUserId: string, donationId: string | null, trash: string[], nowIso: string): Promise<boolean>;
   /**
-   * strong, read. Whether a withdrawal is recorded for `typeggUserId` whose donation id is not older than `donationId`
-   * (the restore trigger's own test, migrations/0044): such a donation can never become current again, whatever is
-   * restored, so its files may be deleted even while a restore pauses the reconcile.
+   * strong, read. Whether `donationId` is retired (replaced or withdrawn; the restore trigger's own test,
+   * migrations/0045): such a donation can never become current again, whatever is restored, so its files may be deleted
+   * even while a restore pauses the reconcile.
    */
-  withdrawn(typeggUserId: string, donationId: string): Promise<boolean>;
+  retired(donationId: string): Promise<boolean>;
   /**
    * atomic. Record keys as pending deletes (a key already pending keeps its row). Here and in commit/withdraw, a key
    * under a CURRENT donation's folder (`donations/<user>/<donationId>/`) is never recorded.
