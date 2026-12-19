@@ -1,4 +1,4 @@
-// The S3 implementation of the TypeGG object port (platform/typegg.ts, LDB-TG8): presigned PUT and GET (SigV4 query
+// The S3 implementation of the TypeGG object port (platform/typegg.ts, LDB-TG13): presigned PUT and GET (SigV4 query
 // signing by aws4fetch's AwsV4Signer), HeadObject with checksum mode, CopyObject and DeleteObject, every one on a key
 // under `typegg/` that `assertTypeggKey` accepted first. The Lambda role may touch `typegg/staging/*` and
 // `typegg/donations/*` and nothing else with these calls (infra/akldb.yaml, Sid TypeggObjects). No AWS SDK.

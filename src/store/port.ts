@@ -363,7 +363,7 @@ export interface TypeggStore {
    * donation is still `previousDonationId` (null = none). false = nothing written (the caller lost a race or the upload expired).
    */
   commit(r: { row: TypeggDonationRow; uploadId: string; nowIso: string; previousDonationId: string | null }): Promise<boolean>;
-  /** atomic. Delete the user's donation if it is still `donationId` (null = whatever it is), and every staged upload of theirs. Answers whether a donation row went. */
+  /** atomic. Delete the user's donation if it is still `donationId` (null = the caller saw none: no donation row is touched), and every staged upload of theirs. Answers whether a donation row went. */
   withdraw(typeggUserId: string, donationId: string | null): Promise<boolean>;
   /** single. Drop upload rows that expired before `beforeIso`; answers how many. */
   pruneUploads(beforeIso: string): Promise<number>;
