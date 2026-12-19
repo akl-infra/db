@@ -854,7 +854,7 @@ describe("pending deletes and the reconcile (TG14)", () => {
     }
   });
 
-  it("[LDB-TG16] a restore pauses the sweep (its marker is written before anything is deleted, so a restore still in progress counts) for SWEEP_PAUSE_AFTER_RESTORE_SECONDS; pending deletes still drain", async () => {
+  it("[LDB-TG16] a restore pauses the sweep (its marker is written before anything is deleted, so a restore still in progress counts) for SWEEP_PAUSE_AFTER_RESTORE_SECONDS; a withdrawn donor's pending deletes still drain", async () => {
     const { superseded } = await smallBucket();
     const withdrawn = newUser();
     await commit(withdrawn, await stage(withdrawn));
@@ -903,6 +903,87 @@ describe("pending deletes and the reconcile (TG14)", () => {
       expect(allKeys()).toContain(orphan);
     } finally {
       nowMs = start;
+      await store.typegg.setSweepPause(null);
+    }
+  });
+
+  it("[LDB-TG16] [LDB-TG14] while a restore's pause holds (a restore running, one that died midway, the days after), the drain deletes only withdrawn donations' pending files: a landed ambiguous commit whose row the restore emptied keeps its files, a replace defers its inline delete, and a restore that starts mid-drain stops the rest", async () => {
+    const portal: Actor = { user_id: `client:${CAP_CLIENT}`, name: `client:${CAP_CLIENT}`, via: `client:${CAP_CLIENT}`, admin: false, banned: false, source_client: `client:${CAP_CLIENT}`, client_caps: "typegg:donate", service: "typegg:donate" };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const start = nowMs;
+    try {
+      // a: an ambiguous commit that landed after the commit gave up on it -- current, with its files still pending
+      const a = newUser();
+      await commit(a, await stage(a));
+      const sa = await stage(a);
+      let pendingRow: Parameters<Store["typegg"]["commit"]>[0] | undefined;
+      const throwing = { ...store, typegg: { ...store.typegg, commit: async (r: Parameters<Store["typegg"]["commit"]>[0]) => { pendingRow = r; throw new Error("ambiguous: timed out"); } } } as Store;
+      await expect(commitDonation({ store: throwing, objects, now: clock, ulid }, portal, donationBody(a, sa.uploadId) as never)).rejects.toThrow(/ambiguous/);
+      expect(await store.typegg.commit(pendingRow!)).toBe(true); // ... and it lands
+      const aKey = `donations/${a}/${pendingRow!.row.donation_id}/raw.ndjson.gz`;
+      expect(await trashKeys(aKey)).toEqual([aKey]);
+      // w: withdrew, its delete failed: pending, and recorded as withdrawn
+      const w = newUser();
+      await commit(w, await stage(w));
+      const wKeys = objects.keys(`donations/${w}/`);
+      objects.failNext.push("delete");
+      expect((await send("DELETE", `/v1/typegg/donations/${w}`)).status).toBe(204);
+      expect(await trashKeys(`donations/${w}/`)).toEqual(wKeys);
+
+      // a restore starts: its marker first, then it empties typegg_donations (a's row with the rest; here a's row stands for it)
+      await store.typegg.setSweepPause("restore");
+      const aRow = (await testStore.rows<Record<string, unknown>>("typegg_donations", { typegg_user_id: a }))[0]!;
+      await testStore.remove("typegg_donations", { typegg_user_id: a });
+
+      // r: replaces during the pause -- the replaced files are recorded, not deleted inline (the restore may bring r1 back)
+      const r = newUser();
+      const r1 = (await (await commit(r, await stage(r))).json()) as DonationWire;
+      const r1Key = `donations/${r}/${r1.donationId}/raw.ndjson.gz`;
+      const r2 = (await (await commit(r, await stage(r))).json()) as DonationWire;
+      expect(objects.keys(`donations/${r}/`)).toEqual([r1Key, `donations/${r}/${r2.donationId}/raw.ndjson.gz`].sort());
+      expect(await trashKeys(r1Key)).toEqual([r1Key]);
+
+      const during = await reconcileTypegg(deps());
+      expect(during).toMatchObject({ sweepSkipped: "paused", swept: 0 });
+      expect(during!.deferred).toBeGreaterThanOrEqual(2);
+      expect(objects.keys(`donations/${w}/`)).toEqual([]); // withdrawn: no restore brings it back, so it goes now
+      expect(await trashKeys(`donations/${w}/`)).toEqual([]);
+      expect(objects.keys(`donations/${a}/`)).toContain(aKey); // not current only because the restore emptied the table
+      expect(await trashKeys(aKey)).toEqual([aKey]); // still pending, not noted as a failure
+      expect((await testStore.rows<{ attempts: number }>("typegg_trash", { key: aKey }))[0]!.attempts).toBe(0);
+      expect(objects.keys(`donations/${r}/`)).toContain(r1Key);
+
+      // the restore finishes (a's landed donation is in the dump), the pause runs out: a is kept, r1 drains
+      await testStore.insert("typegg_donations", aRow);
+      nowMs = start + (SWEEP_PAUSE_AFTER_RESTORE_SECONDS + 60) * 1000;
+      const after = await reconcileTypegg(deps());
+      expect(after).toMatchObject({ sweepSkipped: null });
+      expect(objects.keys(`donations/${a}/`)).toEqual([aKey]);
+      expect(await trashKeys(aKey)).toEqual([]);
+      expect(objects.keys(`donations/${r}/`)).toEqual([`donations/${r}/${r2.donationId}/raw.ndjson.gz`]);
+      expect(await trashKeys(`donations/${r}/`)).toEqual([]);
+      nowMs = start;
+
+      // a restore that starts DURING the drain: the row reads as not current (emptied), the marker read after it sees the restore
+      const b = newUser();
+      const bd = (await (await commit(b, await stage(b))).json()) as DonationWire;
+      const bKey = `donations/${b}/${bd.donationId}/raw.ndjson.gz`;
+      await testStore.insert("typegg_trash", { key: bKey, created_at: clock() }); // as a landed ambiguous commit leaves it
+      expect(await store.typegg.sweepPause()).toBeNull();
+      const racing = { ...store, typegg: { ...store.typegg, current: async (uid: string) => {
+        if (uid !== b) return store.typegg.current(uid);
+        await store.typegg.setSweepPause("restore"); // the restore's first statement, then its DELETE
+        return null;
+      } } } as Store;
+      const raced = await reconcileTypegg({ store: racing, objects, now: clock });
+      expect(raced).toMatchObject({ sweepSkipped: "paused", swept: 0 });
+      expect(raced!.deferred).toBeGreaterThanOrEqual(1);
+      expect(objects.keys(`donations/${b}/`)).toEqual([bKey]);
+      expect(await trashKeys(bKey)).toEqual([bKey]);
+      await testStore.remove("typegg_trash", { key: bKey });
+    } finally {
+      nowMs = start;
+      errors.mockRestore();
       await store.typegg.setSweepPause(null);
     }
   });
