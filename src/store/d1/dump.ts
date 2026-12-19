@@ -14,7 +14,7 @@
 // reconstructs rows verbatim from a dump rather than replaying writes
 // through the fold.
 import type { ClientDbRow, Dump } from "../../dump/write";
-import type { AdminDbRow, AuthorDbRow, BanDbRow, CommentLikeDbRow, DiscordUserDbRow, ImportMapDbRow, ImportStateDbRow, LayoutCommentDbRow, LayoutRevDbRow, LikeDbRow, LinkSubmissionDbRow, WpmSubmissionDbRow } from "../../dump/write";
+import type { AdminDbRow, AuthorDbRow, BanDbRow, CommentLikeDbRow, DiscordUserDbRow, ImportMapDbRow, ImportStateDbRow, LayoutCommentDbRow, LayoutRevDbRow, LikeDbRow, LinkSubmissionDbRow, TypeggDonationDbRow, WpmSubmissionDbRow } from "../../dump/write";
 import type { EventDbRow } from "../../core/events";
 import type { FormatDbRow, LayoutDbRow } from "../../core/records";
 import type { DumpStore } from "../port";
@@ -86,7 +86,7 @@ async function pageCommentLikes(db: D1Database): Promise<CommentLikeDbRow[]> {
 export function d1DumpStore(db: D1Database): DumpStore {
   return {
     async tables() {
-      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users] = await Promise.all([
+      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations] = await Promise.all([
         pageBySingleKey<LayoutDbRow>(db, "layouts", "id"),
         pageByCompositeKey<FormatDbRow>(db, "layout_formats", "layout_id", "lineage"),
         pageByCompositeKey<LayoutRevDbRow>(db, "layout_revs", "layout_id", "n"),
@@ -104,11 +104,13 @@ export function d1DumpStore(db: D1Database): DumpStore {
         pageCommentLikes(db),
         // [LDB-D10] the name columns; `updated_at` is never dumped
         pageBySingleKey<DiscordUserDbRow>(db, "discord_users", "id", "id, username, global_name"),
+        // [LDB-TG10] metadata rows only; the files live under typegg/ in the bucket and are never read here
+        pageBySingleKey<TypeggDonationDbRow>(db, "typegg_donations", "typegg_user_id"),
       ]);
       // migrations/0041: `name_fold` is derived from `name` (restore recomputes it), so the dump
       // never carries it: the dump format, the frozen seed and every consumer stay byte-identical.
       for (const r of records) delete r.name_fold;
-      return { records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users };
+      return { records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations };
     },
 
     // Applies `restoreSql(dump)` via `db.batch()`, chunked at <= 100 statements
@@ -158,6 +160,8 @@ const TABLE_ORDER_DELETE = [
   "clients", // LDB-D9: dumped and restored below -- pubkeys/caps are public, no reason to drop them
   "bans", // [LDB-MD8] §4.5
   "discord_users", // [LDB-D10]: dumped (approved WPM typists' names) and restored below; discord_users_head moves by its triggers
+  "typegg_uploads", // [LDB-TG10]: private expiring staging rows; never dumped
+  "typegg_donations", // [LDB-TG10]: dumped (metadata) and restored below; typegg_head moves by its triggers
   "auth_cache",
   "ratelimit",
   "nonces", // never dumped (replay guard, <=300s lifetime by construction -- 09 §2.5); deleted here too so a restore starts with no history of recent requests
@@ -470,6 +474,19 @@ export function restoreSql(dump: Dump): string[] {
       "INSERT INTO discord_users",
       ["id", "username", "global_name", "updated_at"],
       (dump.discord_users ?? []).map((r) => ({ id: r.id, username: r.username, global_name: r.global_name ?? null, updated_at: RESTORED_NAME_AT })),
+    ),
+  );
+
+  // [LDB-TG10] migrations/0042: absent from a dump written before it (`?? []`).
+  // The inserts move `typegg_head` by its trigger (the `GET /v1/typegg/donations`
+  // ETag validator), which only ever has to change, never to match. The files
+  // these rows point at are not part of a restore: a rehost onto another
+  // bucket serves 404s for them until they are copied over.
+  statements.push(
+    ...chunkedInserts(
+      "INSERT INTO typegg_donations",
+      ["typegg_user_id", "donation_id", "username", "races", "first_race_at", "last_race_at", "segments_json", "files_json", "clean_engine", "via", "created_at"],
+      (dump.typegg_donations ?? []).map((r) => ({ ...r })),
     ),
   );
 

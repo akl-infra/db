@@ -19,7 +19,7 @@ import { readMetaCore } from "../core/meta";
 import type { FormatDbRow, LayoutDbRow } from "../core/records";
 import type { Clock } from "../core/time";
 import { toStore, type StoreArg } from "../store/arg";
-import type { Store } from "../store/port";
+import type { Store, TypeggDonationRow } from "../store/port";
 
 export interface LayoutRevDbRow {
   layout_id: string;
@@ -137,6 +137,13 @@ export interface DiscordUserDbRow {
   username: string;
   global_name: string | null;
 }
+// [LDB-TG10] migrations/0042 (docs/decisions/34-typegg-donations.md): every
+// current TypeGG donation's METADATA, the row whole (names, counts, segments,
+// the files' sizes and checksums). The files themselves (`typegg/` in the
+// bucket) are never part of the dump; neither is `typegg_uploads` (private,
+// expiring staging bookkeeping). Absent from a dump written before 0042.
+export type TypeggDonationDbRow = TypeggDonationRow;
+
 export interface LinkSubmissionDbRow {
   id: string;
   layout_id: string;
@@ -212,6 +219,7 @@ export interface Dump {
   comment_likes: CommentLikeDbRow[]; // [LDB-CMT12] migrations/0023; absent from a dump written before it
   layout_comments: LayoutCommentDbRow[]; // [LDB-CMT10] migrations/0023; approved rows only; absent from a dump written before it
   discord_users: DiscordUserDbRow[]; // [LDB-D10] migrations/0036; approved typists' names (id, username, global_name); absent from a dump written before it
+  typegg_donations: TypeggDonationDbRow[]; // [LDB-TG10] migrations/0042; metadata only, never a file body; absent from a dump written before it
 }
 
 export interface LatestJson {
@@ -280,7 +288,7 @@ export async function buildDumpChecked(env: Bindings, now: Clock, store: Store =
 type DumpTables = Awaited<ReturnType<Store["dump"]["tables"]>>;
 
 function assembleDump(date: string, meta: DumpMeta, tables: DumpTables): Dump {
-  const { records, layout_formats, layout_revs, likes, authors, admins, events, import_state: import_state_all, import_map, clients, bans, link_submissions, wpm_submissions: wpm_all, layout_comments, comment_likes, discord_users } = tables;
+  const { records, layout_formats, layout_revs, likes, authors, admins, events, import_state: import_state_all, import_map, clients, bans, link_submissions, wpm_submissions: wpm_all, layout_comments, comment_likes, discord_users, typegg_donations } = tables;
 
   // LDB-D8: `dump.last_at` is this dump's OWN scheduling bookkeeping (see
   // the `Dump.import_state` comment above) -- filtered out here, not left
@@ -317,6 +325,7 @@ function assembleDump(date: string, meta: DumpMeta, tables: DumpTables): Dump {
     comment_likes,
     layout_comments: layout_comments.filter((s) => s.status === "approved" && s.body !== null), // approved only: the one status that still holds public text
     discord_users: discord_users.filter((u) => wpmTypists.has(u.id)).map((u) => ({ id: u.id, username: u.username, global_name: u.global_name })),
+    typegg_donations,
   };
 }
 

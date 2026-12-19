@@ -6,7 +6,8 @@
 //     events, layouts, layout_formats, layout_revs, likes   (layouts_head moves by its triggers)
 //   STATE tables (NOT reproducible from public data: submissions, comment bodies, authors, clients, import bookkeeping ...):
 //     authors(+authors_head), admins, clients, bans, import_state, import_map, link_submissions, wpm_submissions,
-//     layout_comments, comment_likes, discord_users (LDB-D10: the dumped names follow the approved WPM typists)
+//     layout_comments, comment_likes, discord_users (LDB-D10: the dumped names follow the approved WPM typists),
+//     typegg_donations (LDB-TG10: no feed event at all; only ever replaced from the dump)
 //     An event of a kind that changes one of these is applied as its `events` row (and any feed-table effect it has) only;
 //     the table named in KINDS[kind].state is counted as stale and is replaced wholesale from the next public dump
 //     (follower.ts). Nothing here ever writes an approximation into a state table.
@@ -25,7 +26,7 @@ import { canonical } from "../../core/canonical";
 import { foldName } from "../../core/names";
 
 export const FEED_TABLES = ["events", "layouts", "layout_formats", "layout_revs", "likes"] as const;
-export const STATE_TABLES = ["authors", "admins", "clients", "bans", "import_state", "import_map", "link_submissions", "wpm_submissions", "layout_comments", "comment_likes", "discord_users"] as const;
+export const STATE_TABLES = ["authors", "admins", "clients", "bans", "import_state", "import_map", "link_submissions", "wpm_submissions", "layout_comments", "comment_likes", "discord_users", "typegg_donations"] as const;
 export type StateTable = (typeof STATE_TABLES)[number];
 
 /** How an event is applied. "write" is the commitWrite path (rev-bumping); "row" is the events row alone. */
