@@ -110,8 +110,16 @@ resurrecting donor data:
   before each folder it deletes, so neither a restore in progress, nor one
   that died midway, nor the days after one (time to copy files back or
   restore again) ever sees the sweep run against a half-restored or older
-  table. The drain still runs: pending deletes are removals somebody asked
-  for.
+  table. While the marker is set the drain deletes only the pending files of
+  WITHDRAWN donations (a withdrawal of that user at or after that donation
+  id: no restore brings it back, so a donor's take-back is never delayed);
+  every other pending row waits, because during a restore "not current"
+  proves nothing (the table is empty or older) and the restore may bring the
+  donation back -- a donation an older dump still names, or an ambiguous
+  commit that landed. The reconcile reads the marker before the drain and
+  again after each row's current-row check (a restore writes it before it
+  deletes a row), and a commit's inline delete of the replaced donation's
+  files is skipped while it is set (they stay pending for the reconcile).
 - Every withdrawal is recorded (`typegg_withdrawals`: donation id, user,
   when) in the withdraw's own batch, never dumped and kept by a restore. A
   `BEFORE INSERT` trigger on `typegg_donations` skips (`RAISE(IGNORE)`) any

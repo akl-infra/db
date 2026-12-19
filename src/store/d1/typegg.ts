@@ -94,6 +94,14 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
       ]);
       return (gone!.meta.changes ?? 0) > 0; // the trigger's row counts too (see commit)
     },
+    async withdrawn(typeggUserId, donationId) {
+      // [LDB-TG16] migrations/0044's trigger test: a withdrawal of this user at or after this donation id
+      const row = await db
+        .prepare("SELECT 1 AS hit FROM typegg_withdrawals WHERE typegg_user_id = ? AND donation_id >= ? LIMIT 1")
+        .bind(typeggUserId, donationId)
+        .first<{ hit: number }>();
+      return row !== null;
+    },
     async trash(keys, nowIso) {
       if (keys.length === 0) return;
       await db.batch(keys.map((key) => db.prepare(`INSERT OR IGNORE INTO typegg_trash (key, created_at) SELECT ?1, ?2 WHERE ${NOT_LIVE}`).bind(key, nowIso)));
