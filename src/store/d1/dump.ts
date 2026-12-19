@@ -109,8 +109,11 @@ export function d1DumpStore(db: D1Database): DumpStore {
         // donations pager's last page: no event guards these two (LDB-ST2), and a withdrawal or replace landing between
         // the reads must find its retired id in the dump beside the row read before it, so a restore (onto a fresh
         // database too) skips that row. Read in parallel, the retired ids could predate a row they should cover.
+        // That second read is ONE unpaged statement: paged by donation_id (a ULID, not insertion order), a retirement
+        // committing between its pages could land behind the cursor and be skipped. One column, ~26 bytes a row.
         pageBySingleKey<TypeggDonationDbRow>(db, "typegg_donations", "typegg_user_id").then(
-          async (donations) => [donations, await pageBySingleKey<TypeggRetiredDbRow>(db, "typegg_retired", "donation_id", "donation_id")] as const,
+          async (donations) =>
+            [donations, (await db.prepare("SELECT donation_id FROM typegg_retired ORDER BY donation_id ASC").all<TypeggRetiredDbRow>()).results] as const,
         ),
       ]);
       // migrations/0041: `name_fold` is derived from `name` (restore recomputes it), so the dump

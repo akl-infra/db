@@ -1467,4 +1467,63 @@ describe("the dump restores (TG10)", () => {
       await store.typegg.setSweepPause(null);
     }
   });
+
+  it("[LDB-TG17] the retired ids are read in ONE statement: a withdrawal committing just before the retired read's last statement is in the dump even when its ULID sorts before ids already read (no keyset cursor to fall behind)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    // More retired ids than one page (500), all sorting AFTER any real ULID ('0'..'7' first char; these start '7Z'), so a
+    // paged read's second page has a cursor beyond the fresh withdrawal's id.
+    const seeded = Array.from({ length: 600 }, (_, n) => `7Z${String(n).padStart(24, "0")}`);
+    let after: Dump | undefined;
+    try {
+      await testStore.insert("typegg_retired", ...seeded.map((donation_id) => ({ donation_id })));
+      const w = newUser();
+      const wd = (await (await commit(w, await stage(w))).json()) as DonationWire;
+      type Stmt = { bind: (...a: unknown[]) => Stmt; all: (...a: unknown[]) => Promise<unknown> } & Record<string, unknown>;
+      let fired = 0;
+      // The withdrawal lands right before the retired read's LAST statement: the unpaged statement (no LIMIT) is its
+      // last; for a paged read, any continuation page (a cursor) comes after the first.
+      const onAll = async (sql: string, run: () => Promise<unknown>): Promise<unknown> => {
+        if (fired === 0 && /FROM typegg_retired/.test(sql) && (!/LIMIT/.test(sql) || /WHERE/.test(sql))) {
+          fired++;
+          expect((await send("DELETE", `/v1/typegg/donations/${w}`)).status).toBe(204);
+        }
+        return run();
+      };
+      const wrap = (st: Stmt, sql: string): Stmt =>
+        new Proxy(st, {
+          get(t, k) {
+            if (k === "bind") return (...a: unknown[]) => wrap(t.bind(...a), sql);
+            if (k === "all") return (...a: unknown[]) => onAll(sql, () => t.all(...a));
+            const v = t[k as string];
+            return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+          },
+        });
+      const db = (env as unknown as { DB: Record<string, unknown> & { prepare: (s: string) => Stmt } }).DB;
+      const hooked = new Proxy(db, {
+        get(t, k) {
+          if (k === "prepare") return (sql: string) => wrap(t.prepare(sql), sql);
+          const v = t[k as string];
+          return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+        },
+      }) as unknown as D1Database;
+
+      const raced = (await buildDumpChecked(bindings, clock, { ...store, dump: d1DumpStore(hooked) })).dump;
+      expect(fired).toBe(1);
+      expect(raced.typegg_donations.find((r) => r.typegg_user_id === w)?.donation_id).toBe(wd.donationId);
+      const ids = raced.typegg_retired.map((r) => r.donation_id);
+      expect(ids).toContain(wd.donationId);
+      for (const id of seeded) expect(ids).toContain(id);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      await testStore.remove("typegg_retired", {});
+      await store.dump.restore(raced);
+      expect(await testStore.rows("typegg_donations", { typegg_user_id: w })).toEqual([]);
+      after = (await buildDumpChecked(bindings, clock, store)).dump;
+    } finally {
+      errors.mockRestore();
+      for (const donation_id of seeded) await testStore.remove("typegg_retired", { donation_id });
+      if (after !== undefined) await store.dump.restore({ ...after, typegg_retired: after.typegg_retired.filter((r) => !seeded.includes(r.donation_id)) });
+      await store.typegg.setSweepPause(null);
+    }
+  });
 });
