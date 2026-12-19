@@ -127,4 +127,14 @@ describe("typegg S3 adapter (TG13)", () => {
     const { s3: bad } = fake(() => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }));
     await expect(bad.listDonations(10)).rejects.toThrow(/403 AccessDenied/);
   });
+
+  it("[LDB-TG14] a ListObjectsV2 page that says IsTruncated but carries no continuation token (or an empty one) is a truncated listing, never a complete one", async () => {
+    const a = `donations/u_1/${DONATION}/raw.ndjson.gz`;
+    const contents = `<Contents><Key>typegg/${a}</Key><LastModified>2026-12-01T00:00:00.000Z</LastModified></Contents>`;
+    for (const tail of ["", "<NextContinuationToken></NextContinuationToken>"]) {
+      const { s3, seen } = fake(() => new Response(`<?xml version="1.0"?><ListBucketResult><IsTruncated>true</IsTruncated>${contents}${tail}</ListBucketResult>`));
+      expect(await s3.listDonations(10)).toEqual({ objects: [{ key: a, lastModified: "2026-12-01T00:00:00.000Z" }], truncated: true });
+      expect(seen.length).toBe(1);
+    }
+  });
 });

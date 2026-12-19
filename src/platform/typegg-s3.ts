@@ -134,8 +134,10 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
           objects.push({ key: key.slice(TYPEGG_PREFIX.length), lastModified });
         }
         const truncated = /<IsTruncated>true<\/IsTruncated>/.test(text);
-        token = truncated ? unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(text)?.[1] ?? "") : null;
-        if (token === null || token === "") return { objects, truncated: false };
+        if (!truncated) return { objects, truncated: false };
+        token = unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(text)?.[1] ?? "");
+        // [LDB-TG14] S3 says there is more but gave no way to read it: the listing is incomplete, never "all of it"
+        if (token === "") return { objects, truncated: true };
       }
       return { objects, truncated: true };
     },
