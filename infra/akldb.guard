@@ -48,6 +48,11 @@ rule bucket_is_versioned_private_encrypted when %buckets !empty {
     %buckets.Properties.BucketEncryption.ServerSideEncryptionConfiguration[*].ServerSideEncryptionByDefault.SSEAlgorithm == 'AES256'
 }
 
+# [LDB-TG18] a bucket's CORS only ever reads (presigned GETs for the TypeGG analysis tab): no method that writes.
+rule bucket_cors_only_reads when %buckets !empty {
+    %buckets.Properties.CorsConfiguration.CorsRules[*].AllowedMethods[*] in ['GET', 'HEAD']
+}
+
 rule prod_bucket_is_kept when %prod_buckets !empty {
     %prod_buckets.DeletionPolicy == 'Retain'
     %prod_buckets.UpdateReplacePolicy == 'Retain'

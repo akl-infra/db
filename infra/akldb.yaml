@@ -173,6 +173,15 @@ Resources:
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
+      # [LDB-TG18] The TypeGG analysis tab (tgg-export.akl.gg) reads donors' clean files through akldb's public file route,
+      # whose 302 lands on a presigned GET here. After a cross-origin redirect the browser sends Origin: null, so only "*"
+      # matches. The bucket stays private: public access stays blocked, and only a presigned URL can read an object.
+      CorsConfiguration:
+        CorsRules:
+          - Id: presigned-public-get
+            AllowedMethods: [GET, HEAD]
+            AllowedOrigins: ["*"]
+            MaxAge: 3600
       LifecycleConfiguration:
         Rules:
           # Current objects (snap/, dumps/, log/ and typegg/donations/) never expire; only versions that were overwritten or deleted do.
@@ -217,6 +226,15 @@ Resources:
       OwnershipControls:
         Rules:
           - ObjectOwnership: BucketOwnerEnforced
+      # [LDB-TG18] The TypeGG analysis tab (tgg-export.akl.gg) reads donors' clean files through akldb's public file route,
+      # whose 302 lands on a presigned GET here. After a cross-origin redirect the browser sends Origin: null, so only "*"
+      # matches. The bucket stays private: public access stays blocked, and only a presigned URL can read an object.
+      CorsConfiguration:
+        CorsRules:
+          - Id: presigned-public-get
+            AllowedMethods: [GET, HEAD]
+            AllowedOrigins: ["*"]
+            MaxAge: 3600
       LifecycleConfiguration:
         Rules:
           # Current objects (snap/, dumps/, log/ and typegg/donations/) never expire; only versions that were overwritten or deleted do.

@@ -162,6 +162,9 @@ export function violations(t: Json, stage: string, extra: Json = {}): string[] {
       const prefix = rule.Prefix ?? rule.Filter?.Prefix;
       if (prefix !== undefined && !String(prefix).startsWith("typegg/")) v.push(`${id}: lifecycle rule ${rule.Id} is scoped outside typegg/`);
     }
+    // [LDB-TG18] exactly one CORS rule: GET and HEAD from any origin, no headers allowed or exposed, nothing that writes.
+    const cors = p.CorsConfiguration?.CorsRules ?? [];
+    if (JSON.stringify(cors) !== JSON.stringify([{ Id: "presigned-public-get", AllowedMethods: ["GET", "HEAD"], AllowedOrigins: ["*"], MaxAge: 3600 }])) v.push(`${id}: CORS is not exactly the read-only presigned-public-get rule`);
     const noncurrent = (p.LifecycleConfiguration?.Rules ?? []).find((x: Json) => x.NoncurrentVersionExpiration);
     if (noncurrent?.NoncurrentVersionExpiration?.NoncurrentDays !== 35) v.push(`${id}: noncurrent versions do not expire after 35 days`);
   }

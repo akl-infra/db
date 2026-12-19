@@ -56,6 +56,7 @@ describe("template lint and guard (AX1)", () => {
       ["VersioningConfiguration: { Status: Enabled }", "VersioningConfiguration: { Status: Suspended }"],
       ["BlockPublicPolicy: true", "BlockPublicPolicy: false"],
       ["SSEAlgorithm: AES256", "SSEAlgorithm: aws:kms"],
+      ["AllowedMethods: [GET, HEAD]", "AllowedMethods: [GET, PUT]"], // [LDB-TG18]
       ["    Condition: IsProd\n    Properties:\n      Budget:", "    Properties:\n      Budget:"],
       ["        Arn: !Ref LiveAlias\n        RoleArn: !GetAtt SchedulerRole.Arn\n        Input: '{\"akldb\":\"tick\"}'", "        Arn: !GetAtt ApiFunction.Arn\n        RoleArn: !GetAtt SchedulerRole.Arn\n        Input: '{\"akldb\":\"tick\"}'"],
     ];
@@ -400,6 +401,30 @@ describe("TypeGG donation objects (TG11)", () => {
     const d = clone(t);
     d.Resources.DataBucket.Properties.LifecycleConfiguration.Rules.find((r: Json) => r.Id === "typegg-noncurrent").Prefix = "dumps/";
     expect(violations(d, "prod").some((x) => /typegg-noncurrent is scoped outside typegg\//.test(x))).toBe(true);
+  });
+});
+
+describe("TypeGG analysis reads (TG18)", () => {
+  it("[LDB-TG18] both data buckets carry one CORS rule, GET and HEAD from any origin, and stay private; a write method, a header grant, a second rule or a public bucket is rejected", () => {
+    for (const id of ["DataBucket", "DataBucketDev"]) {
+      const p = t.Resources[id].Properties;
+      expect(p.CorsConfiguration).toEqual({ CorsRules: [{ Id: "presigned-public-get", AllowedMethods: ["GET", "HEAD"], AllowedOrigins: ["*"], MaxAge: 3600 }] });
+      expect(Object.values(p.PublicAccessBlockConfiguration)).toEqual([true, true, true, true]);
+    }
+    for (const s of ["prod", "staging"] as const) expect(violations(t, s).filter((x) => /CORS/.test(x))).toEqual([]);
+    const mutate = (f: (rule: Json, rules: Json[]) => void) => {
+      const m = clone(t);
+      const rules = m.Resources.DataBucket.Properties.CorsConfiguration.CorsRules as Json[];
+      f(rules[0], rules);
+      return violations(m, "prod").some((x) => /DataBucket: CORS is not exactly/.test(x));
+    };
+    expect(mutate((r) => r.AllowedMethods.push("PUT"))).toBe(true);
+    expect(mutate((r) => { r.AllowedHeaders = ["*"]; })).toBe(true);
+    expect(mutate((r) => { r.ExposedHeaders = ["ETag"]; })).toBe(true);
+    expect(mutate((_r, rules) => rules.push({ Id: "x", AllowedMethods: ["GET"], AllowedOrigins: ["https://evil.example"] }))).toBe(true);
+    const none = clone(t);
+    delete none.Resources.DataBucketDev.Properties.CorsConfiguration;
+    expect(violations(none, "staging").some((x) => /CORS is not exactly/.test(x))).toBe(true);
   });
 });
 
