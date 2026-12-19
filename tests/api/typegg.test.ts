@@ -1,4 +1,4 @@
-// [LDB-TG1..LDB-TG10, LDB-TG12, LDB-TG14..LDB-TG16] TypeGG donations (docs/decisions/34-typegg-donations.md), black-box via SELF.fetch with
+// [LDB-TG1..LDB-TG10, LDB-TG12, LDB-TG14..LDB-TG17] TypeGG donations (docs/decisions/34-typegg-donations.md), black-box via SELF.fetch with
 // the bucket played by MemoryTypeggObjects (env.TEST_TYPEGG_OBJECTS): the service lane and its cap, the upload ->
 // PUT -> commit flow, atomicity of a failed commit, replace and withdraw, the list's ETag, the per-user limit, the
 // dump and its restore, the file redirect, pending deletes and the nightly reconcile, and an ambiguous swap.
@@ -420,6 +420,9 @@ describe("commit (TG3, TG4)", () => {
     expect(objects.keys(`staging/${s1.uploadId}/`)).toEqual([]);
     expect(objects.keys(`staging/${s2.uploadId}/`)).toEqual([]);
     expect(objects.objects.get(`donations/${uid}/${d2.donationId}/raw.ndjson.gz`)!.sha256).toBe(hex(s2.raw));
+    // [LDB-TG16] the swap retired the replaced id (the id alone) and not the new one
+    expect(await testStore.rows("typegg_retired", { donation_id: d1.donationId })).toEqual([{ donation_id: d1.donationId }]);
+    expect(await store.typegg.retired(d2.donationId)).toBe(false);
   });
 
   it("[LDB-TG5] a failed delete of the replaced files still commits, and leaves one alarm line per orphan", async () => {
@@ -466,12 +469,15 @@ describe("the store's swap is conditional (TG4)", () => {
     const stale = ulid();
     expect(await store.typegg.withdraw(uid, stale, [], clock())).toBe(false);
     expect((await testStore.rows<{ donation_id: string }>("typegg_donations", { typegg_user_id: uid })).map((r) => r.donation_id)).toEqual([row!.donation_id]);
-    // [LDB-TG16] a withdraw that deleted no row records no withdrawal
-    expect(await testStore.rows("typegg_withdrawals", { typegg_user_id: uid })).toEqual([]);
+    // [LDB-TG16] a commit or withdraw that changed no row retires nothing
+    expect(await testStore.rows("typegg_retired", { donation_id: row!.donation_id })).toEqual([]);
+    expect(await testStore.rows("typegg_retired", { donation_id: stale })).toEqual([]);
     // [LDB-TG14] and none of them recorded the live donation's file as a pending delete
     expect(await testStore.rows("typegg_trash", { key: liveKey })).toEqual([]);
     expect(await store.typegg.withdraw(uid, row!.donation_id, [liveKey], clock())).toBe(true);
     expect((await testStore.rows<{ key: string }>("typegg_trash", { key: liveKey })).map((r) => r.key)).toEqual([liveKey]);
+    expect(await store.typegg.retired(row!.donation_id)).toBe(true);
+    expect(await store.typegg.retired(stale)).toBe(false);
     await store.typegg.untrash([liveKey]);
   });
 });
@@ -488,8 +494,9 @@ describe("withdraw (TG6)", () => {
     expect(await testStore.rows("typegg_donations", { typegg_user_id: uid })).toEqual([]);
     expect(await testStore.rows("typegg_uploads", { typegg_user_id: uid })).toEqual([]);
     expect(objects.keys(`donations/${uid}/`)).toEqual([]);
-    // [LDB-TG16] the withdrawal is recorded (in the same batch) for a later restore
-    expect(await testStore.rows("typegg_withdrawals", { typegg_user_id: uid })).toEqual([{ donation_id: donationId, typegg_user_id: uid, withdrawn_at: clock() }]);
+    // [LDB-TG16] the donation id is retired (in the same batch) for a later restore: the id alone, never the user or the time
+    expect(await testStore.rows("typegg_retired", { donation_id: donationId })).toEqual([{ donation_id: donationId }]);
+    expect(await testStore.rows("typegg_withdrawals", { typegg_user_id: uid })).toEqual([]); // 0044's table is no longer written
     expect((await list()).donations.some((d) => d.typeggUserId === uid)).toBe(false);
     // the pending upload can no longer be committed
     expect((await commit(uid, pending)).status).toBe(409);
@@ -907,7 +914,7 @@ describe("pending deletes and the reconcile (TG14)", () => {
     }
   });
 
-  it("[LDB-TG16] [LDB-TG14] while a restore's pause holds (a restore running, one that died midway, the days after), the drain deletes only withdrawn donations' pending files: a landed ambiguous commit whose row the restore emptied keeps its files, a replace defers its inline delete, and a restore that starts mid-drain stops the rest", async () => {
+  it("[LDB-TG16] [LDB-TG14] while a restore's pause holds (a restore running, one that died midway, the days after), the drain deletes only retired (withdrawn or replaced) donations' pending files: a landed ambiguous commit whose row the restore emptied keeps its files, a replace defers its inline delete to the drain, and a restore that starts mid-drain stops the rest", async () => {
     const portal: Actor = { user_id: `client:${CAP_CLIENT}`, name: `client:${CAP_CLIENT}`, via: `client:${CAP_CLIENT}`, admin: false, banned: false, source_client: `client:${CAP_CLIENT}`, client_caps: "typegg:donate", service: "typegg:donate" };
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const start = nowMs;
@@ -922,7 +929,7 @@ describe("pending deletes and the reconcile (TG14)", () => {
       expect(await store.typegg.commit(pendingRow!)).toBe(true); // ... and it lands
       const aKey = `donations/${a}/${pendingRow!.row.donation_id}/raw.ndjson.gz`;
       expect(await trashKeys(aKey)).toEqual([aKey]);
-      // w: withdrew, its delete failed: pending, and recorded as withdrawn
+      // w: withdrew, its delete failed: pending, and its donation retired
       const w = newUser();
       await commit(w, await stage(w));
       const wKeys = objects.keys(`donations/${w}/`);
@@ -935,7 +942,8 @@ describe("pending deletes and the reconcile (TG14)", () => {
       const aRow = (await testStore.rows<Record<string, unknown>>("typegg_donations", { typegg_user_id: a }))[0]!;
       await testStore.remove("typegg_donations", { typegg_user_id: a });
 
-      // r: replaces during the pause -- the replaced files are recorded, not deleted inline (the restore may bring r1 back)
+      // r: replaces during the pause -- the replaced files are recorded, not deleted inline (the commit deletes nothing while a
+      // restore may be rewriting the table); r1 is retired by the swap, so the drain may delete them during the pause
       const r = newUser();
       const r1 = (await (await commit(r, await stage(r))).json()) as DonationWire;
       const r1Key = `donations/${r}/${r1.donationId}/raw.ndjson.gz`;
@@ -945,15 +953,16 @@ describe("pending deletes and the reconcile (TG14)", () => {
 
       const during = await reconcileTypegg(deps());
       expect(during).toMatchObject({ sweepSkipped: "paused", swept: 0 });
-      expect(during!.deferred).toBeGreaterThanOrEqual(2);
-      expect(objects.keys(`donations/${w}/`)).toEqual([]); // withdrawn: no restore brings it back, so it goes now
+      expect(during!.deferred).toBeGreaterThanOrEqual(1);
+      expect(objects.keys(`donations/${w}/`)).toEqual([]); // retired (withdrawn): no restore brings it back, so it goes now
       expect(await trashKeys(`donations/${w}/`)).toEqual([]);
       expect(objects.keys(`donations/${a}/`)).toContain(aKey); // not current only because the restore emptied the table
       expect(await trashKeys(aKey)).toEqual([aKey]); // still pending, not noted as a failure
       expect((await testStore.rows<{ attempts: number }>("typegg_trash", { key: aKey }))[0]!.attempts).toBe(0);
-      expect(objects.keys(`donations/${r}/`)).toContain(r1Key);
+      expect(objects.keys(`donations/${r}/`)).toEqual([`donations/${r}/${r2.donationId}/raw.ndjson.gz`]); // retired (replaced): it goes now too
+      expect(await trashKeys(r1Key)).toEqual([]);
 
-      // the restore finishes (a's landed donation is in the dump), the pause runs out: a is kept, r1 drains
+      // the restore finishes (a's landed donation is in the dump), the pause runs out: a is kept
       await testStore.insert("typegg_donations", aRow);
       nowMs = start + (SWEEP_PAUSE_AFTER_RESTORE_SECONDS + 60) * 1000;
       const after = await reconcileTypegg(deps());
@@ -1210,7 +1219,7 @@ describe("the dump restores (TG10)", () => {
     await store.typegg.setSweepPause(null);
   });
 
-  it("[LDB-TG16] [LDB-TG14] restoring an OLDER dump never brings back a donor who withdrew since (their pending deletes still drain), keeps a re-donation made after a withdrawal, and the sweep never deletes the newer folders the older table no longer names", async () => {
+  it("[LDB-TG16] [LDB-TG14] restoring an OLDER dump never brings back a donor who withdrew since (their pending deletes still drain) nor a donation replaced since, keeps a re-donation made after a withdrawal, and the sweep never deletes the newer folders the older table no longer names", async () => {
     const old = (key: string): void => void objects.modified.set(key, nowMs - (SWEEP_MIN_AGE_SECONDS + 60) * 1000);
     const trashKeys = async (prefix: string): Promise<string[]> => (await testStore.rows<{ key: string }>("typegg_trash")).map((r) => r.key).filter((k) => k.startsWith(prefix)).sort();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -1240,7 +1249,7 @@ describe("the dump restores (TG10)", () => {
 
       await store.dump.restore(older);
       const rowOf = async (uid: string) => (await testStore.rows<{ donation_id: string }>("typegg_donations", { typegg_user_id: uid }))[0]?.donation_id ?? null;
-      expect(await rowOf(u)).toBe(d1.donationId); // the older table, as dumped (its files went with the replace: 404s)
+      expect(await rowOf(u)).toBeNull(); // d1 was replaced (retired) since the dump: never current again (its files are gone too)
       expect(await rowOf(w)).toBeNull(); // withdrawn after the dump: never restored
       expect(await rowOf(y)).toBeNull(); // the dumped donation was withdrawn; the re-donation is newer than the dump
       expect((await list()).donations.some((x) => x.typeggUserId === w || x.typeggUserId === y)).toBe(false);
@@ -1253,7 +1262,7 @@ describe("the dump restores (TG10)", () => {
       expect(objects.keys(`donations/${w}/`)).toEqual([]);
       expect(await trashKeys(`donations/${w}/`)).toEqual([]);
 
-      // after the pause: u's newer folder (newer than its restored row) and y's re-donation (no row) are held, never deleted
+      // after the pause: u's newer folder and y's re-donation (no row for either) are held, never deleted
       for (const k of objects.keys("donations/")) old(k);
       const start = nowMs;
       nowMs += (SWEEP_PAUSE_AFTER_RESTORE_SECONDS + 60) * 1000;
@@ -1272,75 +1281,127 @@ describe("the dump restores (TG10)", () => {
       expect(await rowOf(y)).toBe(y2.donationId);
       expect(await rowOf(u)).toBe(d2.donationId);
       expect(await rowOf(w)).toBeNull();
-      // the trigger is per row: a donation row not newer than a recorded withdrawal is never inserted, by a restore or otherwise
+      // the trigger is per row: a retired donation's row is never inserted, by a restore or otherwise
       const withdrawnRow = older.typegg_donations.find((r) => r.typegg_user_id === w)!;
       await store.dump.restore({ ...newer, typegg_donations: [...newer.typegg_donations, withdrawnRow] });
       expect(await rowOf(w)).toBeNull();
       expect(await rowOf(y)).toBe(y2.donationId);
+      const replacedRow = older.typegg_donations.find((r) => r.typegg_user_id === u)!;
+      expect(replacedRow.donation_id).toBe(d1.donationId);
+      await store.dump.restore({ ...newer, typegg_donations: [...newer.typegg_donations.filter((r) => r.typegg_user_id !== u), replacedRow] });
+      expect(await rowOf(u)).toBeNull();
+      await store.dump.restore(newer);
+      expect(await rowOf(u)).toBe(d2.donationId);
     } finally {
       errors.mockRestore();
       await store.typegg.setSweepPause(null);
     }
   });
 
-  it("[LDB-TG17] the dump carries every withdrawal (user id and donation id only) and a restore inserts them before the donations, so a restore onto a FRESH database never publishes a withdrawn donor; a pre-0044 dump still restores", async () => {
+  it("[LDB-TG17] the public dump carries only RETIRED donation ids (no user id, nothing telling a withdrawal from a replacement), never a withdrawn donor's id or name; a restore inserts them before the donations, so a restore onto a FRESH database never publishes a withdrawn donor or a replaced donation, restores a re-donation, and pre-0045 dumps still restore", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     let newest: Dump | undefined;
     try {
       const w = newUser(); // withdraws after `older` was written
       const k = newUser(); // keeps their donation
+      const u = newUser(); // replaces after `older` was written
+      const y = newUser(); // withdraws, then donates again, after `older` was written
       await commit(w, await stage(w));
       const kd = (await (await commit(k, await stage(k))).json()) as DonationWire;
+      const u1 = (await (await commit(u, await stage(u))).json()) as DonationWire;
+      const y1 = (await (await commit(y, await stage(y))).json()) as DonationWire;
       const older = (await buildDumpChecked(bindings, clock, store)).dump;
       const wRow = older.typegg_donations.find((r) => r.typegg_user_id === w)!;
+      const uRow = older.typegg_donations.find((r) => r.typegg_user_id === u)!;
+      const yRow = older.typegg_donations.find((r) => r.typegg_user_id === y)!;
       expect((await send("DELETE", `/v1/typegg/donations/${w}`)).status).toBe(204);
+      const u2 = (await (await commit(u, await stage(u))).json()) as DonationWire;
+      expect((await send("DELETE", `/v1/typegg/donations/${y}`)).status).toBe(204);
+      const y2 = (await (await commit(y, await stage(y))).json()) as DonationWire;
       const newer = (await buildDumpChecked(bindings, clock, store)).dump;
       newest = newer;
 
-      // the dump: the two columns, never withdrawn_at; ordered by donation id
-      const dumped = newer.typegg_withdrawals.find((x) => x.typegg_user_id === w)!;
-      expect(dumped).toEqual({ donation_id: wRow.donation_id, typegg_user_id: w });
-      for (const x of newer.typegg_withdrawals) expect(Object.keys(x).sort()).toEqual(["donation_id", "typegg_user_id"]);
-      expect(JSON.stringify(newer)).not.toContain("withdrawn_at");
-      expect(newer.typegg_withdrawals.map((x) => x.donation_id)).toEqual([...newer.typegg_withdrawals.map((x) => x.donation_id)].sort());
-      // restoreSql: never deletes the kept withdrawals; adds the dump's (idempotently) before inserting a donation
+      // [LDB-MD8] the public dump never names who withdrew: not their TypeGG user id, not their username, anywhere
+      const text = JSON.stringify(newer);
+      const named = (id: string): RegExp => new RegExp(`${id}(?![0-9])`); // tg_user_5, not tg_user_50
+      expect(text).not.toMatch(named(w));
+      expect(text).not.toMatch(named(wRow.username));
+      expect(text).toMatch(named(k)); // (the scan does find a donor who did not withdraw)
+      expect(text).not.toContain("typegg_withdrawals");
+      expect(text).not.toContain("withdrawn");
+      // the retired list: one key per row (the donation id), sorted; withdrawn and replaced ids alike, the current ones never
+      for (const x of newer.typegg_retired) expect(Object.keys(x)).toEqual(["donation_id"]);
+      const retired = newer.typegg_retired.map((x) => x.donation_id);
+      expect(retired).toEqual([...retired].sort());
+      expect(retired).toEqual(expect.arrayContaining([wRow.donation_id, u1.donationId, y1.donationId]));
+      expect(retired).not.toContain(kd.donationId);
+      expect(retired).not.toContain(u2.donationId);
+      expect(retired).not.toContain(y2.donationId);
+      // restoreSql: never deletes the kept retired ids; adds the dump's (idempotently) before inserting a donation
       const sql = restoreSql(newer);
-      expect(sql).not.toContain("DELETE FROM typegg_withdrawals");
-      const firstW = sql.findIndex((x) => x.startsWith("INSERT INTO typegg_withdrawals"));
-      expect(firstW).toBeGreaterThan(sql.findIndex((x) => x === "DELETE FROM typegg_donations"));
-      expect(firstW).toBeLessThan(sql.findIndex((x) => x.startsWith("INSERT INTO typegg_donations")));
-      expect(sql[firstW]).toMatch(/ON CONFLICT \(donation_id\) DO NOTHING$/);
+      expect(sql).not.toContain("DELETE FROM typegg_retired");
+      expect(sql.some((x) => x.includes("typegg_withdrawals"))).toBe(false);
+      const firstR = sql.findIndex((x) => x.startsWith("INSERT INTO typegg_retired"));
+      expect(firstR).toBeGreaterThan(sql.findIndex((x) => x === "DELETE FROM typegg_donations"));
+      expect(firstR).toBeLessThan(sql.findIndex((x) => x.startsWith("INSERT INTO typegg_donations")));
+      expect(sql[firstR]).toMatch(/ON CONFLICT \(donation_id\) DO NOTHING$/);
       // the shadow follower resyncs it with the other state tables
-      expect(STATE_TABLES).toContain("typegg_withdrawals");
-      expect(DUMP_TABLES.typegg_withdrawals).toEqual({ table: "typegg_withdrawals", class: "state" });
+      expect(STATE_TABLES).toContain("typegg_retired");
+      expect(DUMP_TABLES.typegg_retired).toEqual({ table: "typegg_retired", class: "state" });
 
       const rowOf = async (uid: string) => (await testStore.rows<{ donation_id: string }>("typegg_donations", { typegg_user_id: uid }))[0]?.donation_id ?? null;
-      const fresh = async (): Promise<void> => void (await testStore.remove("typegg_withdrawals", {})); // a new database has none of its own
+      const fresh = async (): Promise<void> => void (await testStore.remove("typegg_retired", {})); // a new database has none of its own
 
-      // a fresh database, a dump whose donations were read before the withdrawal and its withdrawals after (LDB-ST2: no head guards them)
+      // a fresh database, a dump whose donations were read before the withdrawal, the replace and the re-donation and its
+      // retired ids after (LDB-ST2: no head guards them): the withdrawn donor and the replaced donation stay out
       await fresh();
-      await store.dump.restore({ ...newer, typegg_donations: [...newer.typegg_donations, wRow] });
+      const mixed = [...newer.typegg_donations.filter((r) => r.typegg_user_id !== u && r.typegg_user_id !== y), wRow, uRow, yRow];
+      await store.dump.restore({ ...newer, typegg_donations: mixed });
       expect(await rowOf(w)).toBeNull();
+      expect(await rowOf(u)).toBeNull();
+      expect(await rowOf(y)).toBeNull();
       expect(await rowOf(k)).toBe(kd.donationId);
       expect((await list()).donations.some((x) => x.typeggUserId === w || x.username === wRow.username)).toBe(false);
-      // ... and the older dump restored after it (in place) still honours the withdrawal the newer one brought
+      // a fresh database, the newer dump: the re-donation and the replacement are restored, the withdrawn donor is not
+      await fresh();
+      await store.dump.restore(newer);
+      expect(await rowOf(y)).toBe(y2.donationId);
+      expect(await rowOf(u)).toBe(u2.donationId);
+      expect(await rowOf(w)).toBeNull();
+      // ... and the older dump restored after it (in place) still honours the retired ids the newer one brought
       await store.dump.restore(older);
       expect(await rowOf(w)).toBeNull();
+      expect(await rowOf(u)).toBeNull();
+      expect(await rowOf(y)).toBeNull();
       expect(await rowOf(k)).toBe(kd.donationId);
-      // a restore-then-dump round-trips the withdrawals
-      expect((await buildDumpChecked(bindings, clock, store)).dump.typegg_withdrawals).toEqual(newer.typegg_withdrawals);
+      // a restore-then-dump round-trips the retired ids
+      expect((await buildDumpChecked(bindings, clock, store)).dump.typegg_retired).toEqual(newer.typegg_retired);
 
-      // a pre-0044 dump (no typegg_withdrawals) still restores; on a fresh database it cannot know who withdrew, which is
-      // why scripts/rehost.mjs refuses one that carries donations (tests/tools/rehost-guard.test.ts)
+      // a dump of the unreleased 0044 code carried typegg_withdrawals ({typegg_user_id, donation_id}): its donation ids are
+      // restored as retired, its user ids are stored nowhere, and a dump after it no longer carries the key
+      await fresh();
+      const legacy: Record<string, unknown> = { ...older, typegg_withdrawals: [{ typegg_user_id: w, donation_id: wRow.donation_id }] };
+      delete legacy.typegg_retired;
+      await store.dump.restore(legacy as unknown as Dump);
+      expect(await rowOf(w)).toBeNull();
+      expect(await rowOf(k)).toBe(kd.donationId);
+      expect(await testStore.rows("typegg_retired", { donation_id: wRow.donation_id })).toEqual([{ donation_id: wRow.donation_id }]);
+      expect(await testStore.rows("typegg_withdrawals", { typegg_user_id: w })).toEqual([]);
+      const after = JSON.stringify((await buildDumpChecked(bindings, clock, store)).dump);
+      expect(after).not.toContain("typegg_withdrawals");
+      expect(after).not.toMatch(new RegExp(`${w}(?![0-9])`));
+
+      // a pre-0044 dump (neither key) still restores; on a fresh database it cannot know which donations were retired since,
+      // which is why scripts/rehost.mjs refuses one that carries donations (tests/tools/rehost-guard.test.ts)
       const pre: Partial<Dump> = { ...older };
-      delete pre.typegg_withdrawals;
+      delete pre.typegg_retired;
       await fresh();
       await store.dump.restore(pre as Dump);
-      expect(await rowOf(w)).toBe(wRow.donation_id);
-      expect(await testStore.rows("typegg_withdrawals")).toEqual([]);
+      expect(await rowOf(k)).toBe(kd.donationId);
+      expect(await testStore.rows("typegg_retired")).toEqual([]);
     } finally {
       errors.mockRestore();
-      // leave the database as the newest state had it (its withdrawals included)
+      // leave the database as the newest state had it (its retired ids included)
       if (newest !== undefined) await store.dump.restore(newest);
       await store.typegg.setSweepPause(null);
     }

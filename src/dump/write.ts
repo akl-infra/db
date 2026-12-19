@@ -143,13 +143,15 @@ export interface DiscordUserDbRow {
 // bucket) are never part of the dump; neither is `typegg_uploads` (private,
 // expiring staging bookkeeping). Absent from a dump written before 0042.
 export type TypeggDonationDbRow = TypeggDonationRow;
-// [LDB-TG17] migrations/0044: every recorded withdrawal, the user id and the
-// withdrawn donation id ONLY (never `withdrawn_at`, never a username). A
-// restore inserts them before the donations, so its trigger skips a
-// withdrawn donor's row even on a fresh database (a disaster rehost), not
-// only across an in-place restore. Absent from a dump written before it.
-export interface TypeggWithdrawalDbRow {
-  typegg_user_id: string;
+// [LDB-TG17] migrations/0045: every RETIRED donation id -- a donation that
+// stopped being current, replaced or withdrawn -- and NOTHING else: no user
+// id, no username, no reason, no time beyond the ULID's own, so the public
+// dump never names who withdrew (LDB-MD8) and a retired id does not tell a
+// withdrawal from a replacement. A restore inserts them before the donations,
+// so its trigger skips a retired donation's row even on a fresh database (a
+// disaster rehost), not only across an in-place restore. Absent from a dump
+// written before it.
+export interface TypeggRetiredDbRow {
   donation_id: string;
 }
 
@@ -229,7 +231,7 @@ export interface Dump {
   layout_comments: LayoutCommentDbRow[]; // [LDB-CMT10] migrations/0023; approved rows only; absent from a dump written before it
   discord_users: DiscordUserDbRow[]; // [LDB-D10] migrations/0036; approved typists' names (id, username, global_name); absent from a dump written before it
   typegg_donations: TypeggDonationDbRow[]; // [LDB-TG10] migrations/0042; metadata only, never a file body; absent from a dump written before it
-  typegg_withdrawals: TypeggWithdrawalDbRow[]; // [LDB-TG17] migrations/0044; user id + donation id only; absent from a dump written before it
+  typegg_retired: TypeggRetiredDbRow[]; // [LDB-TG17] migrations/0045; retired donation ids only (never a user id); absent from a dump written before it
 }
 
 export interface LatestJson {
@@ -298,7 +300,7 @@ export async function buildDumpChecked(env: Bindings, now: Clock, store: Store =
 type DumpTables = Awaited<ReturnType<Store["dump"]["tables"]>>;
 
 function assembleDump(date: string, meta: DumpMeta, tables: DumpTables): Dump {
-  const { records, layout_formats, layout_revs, likes, authors, admins, events, import_state: import_state_all, import_map, clients, bans, link_submissions, wpm_submissions: wpm_all, layout_comments, comment_likes, discord_users, typegg_donations, typegg_withdrawals } = tables;
+  const { records, layout_formats, layout_revs, likes, authors, admins, events, import_state: import_state_all, import_map, clients, bans, link_submissions, wpm_submissions: wpm_all, layout_comments, comment_likes, discord_users, typegg_donations, typegg_retired } = tables;
 
   // LDB-D8: `dump.last_at` is this dump's OWN scheduling bookkeeping (see
   // the `Dump.import_state` comment above) -- filtered out here, not left
@@ -336,8 +338,8 @@ function assembleDump(date: string, meta: DumpMeta, tables: DumpTables): Dump {
     layout_comments: layout_comments.filter((s) => s.status === "approved" && s.body !== null), // approved only: the one status that still holds public text
     discord_users: discord_users.filter((u) => wpmTypists.has(u.id)).map((u) => ({ id: u.id, username: u.username, global_name: u.global_name })),
     typegg_donations,
-    // [LDB-TG17] the two columns only, whatever the pager hands over
-    typegg_withdrawals: typegg_withdrawals.map((w) => ({ typegg_user_id: w.typegg_user_id, donation_id: w.donation_id })),
+    // [LDB-TG17] the donation id only, whatever the pager hands over: never a user id (LDB-MD8)
+    typegg_retired: typegg_retired.map((r) => ({ donation_id: r.donation_id })),
   };
 }
 

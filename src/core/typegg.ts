@@ -19,7 +19,7 @@
 // also sweeps typegg/donations/ for folders a newer donation of the same
 // user superseded, past a safety window and behind several tripwires).
 // Nothing is ever deleted while its donation id is current, and while a restore has paused the reconcile (LDB-TG16)
-// only a withdrawn donation's files are (by the drain, or inline by the withdraw itself).
+// only a retired (replaced or withdrawn) donation's files are (by the drain, or inline by the withdraw itself).
 import type { Actor } from "../auth/actor";
 import { canonical } from "./canonical";
 import { badRequest, donationConflict, invalidAlts, missingCap, notFound, rateLimited, typeggUnavailable, unknownLayoutRev, uploadExpired, uploadMismatch } from "./errors";
@@ -333,9 +333,9 @@ export async function commitDonation(deps: TypeggDeps, actor: Actor, body: Typeg
   }
 
   // After the swap: the staged copies (they also expire by lifecycle), then the replaced donation's files (LDB-TG5) --
-  // [LDB-TG16] unless a restore has paused the reconcile: the restore may bring the replaced donation back (an older
-  // dump), so its files stay pending in typegg_trash and the reconcile deletes them once the pause is over and the
-  // donation is still not current. (The withdraw needs no such check: a withdrawn donation can never come back.)
+  // [LDB-TG16] unless a restore has paused the reconcile: then they stay pending in typegg_trash, and the reconcile's
+  // drain deletes them (the swap retired the replaced id, so no restore brings it back). Deliberately conservative: the
+  // commit deletes nothing on its own while a restore may be rewriting the table under it.
   await deleteQuietly(objects, declared.map((f) => stagingKey(upload.id, f.kind)));
   if (replaced.length > 0 && !(await restorePaused(deps.store))) await drainKeys(deps, objects, replaced);
   return donationToWire(row);
@@ -432,8 +432,9 @@ async function sweepPausedUntil(store: Store, nowIso: string): Promise<string | 
  * (1) Drain `typegg_trash`, up to `DRAIN_BATCH` rows, never-tried first: delete each pending key unless its donation id
  * is current (then just forget the row), clearing the rows of the deletes that went and noting the failures
  * (`retryLater`), so failing rows rotate to the back. While a restore's pause marker is set (from before the run or
- * seen during it), only keys of a WITHDRAWN donation (`withdrawn`) are deleted; the rest stay pending (`deferred`),
- * because a restore in progress or of an older dump may bring their donation back.
+ * seen during it), only keys of a RETIRED donation (`retired`: replaced or withdrawn) are deleted; the rest stay
+ * pending (`deferred`), because a restore in progress may bring their donation back (a landed ambiguous commit whose
+ * row the restore emptied).
  *
  * (2) Sweep `typegg/donations/` for files no row references, grouped by folder (`<user>/<donationId>/`). Only an OLD
  * folder (its newest object past `SWEEP_MIN_AGE_SECONDS`) whose donation id is OLDER than the same user's current
@@ -453,7 +454,7 @@ export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjec
   };
 
   // [LDB-TG16] The pause FIRST: while a restore is running (or paused us), typegg_donations is empty, partial or older,
-  // so "not current" proves nothing and the drain may delete only files of WITHDRAWN donations (which no restore brings
+  // so "not current" proves nothing and the drain may delete only files of RETIRED donations (which no restore brings
   // back); everything else stays pending until the pause is over.
   const pausedUntil = await sweepPausedUntil(store, deps.now());
   let paused = pausedUntil !== null;
@@ -471,7 +472,7 @@ export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjec
     // Read AFTER the current-row check: a restore writes its marker before it deletes a row, so a row that read as not
     // current because a restore just emptied the table is always followed by a marker read that sees the restore.
     if (!paused && (await store.typegg.sweepPause()) !== null) paused = true;
-    if (paused && (parsed === null || !(await store.typegg.withdrawn(parsed.typeggUserId, parsed.donationId)))) {
+    if (paused && (parsed === null || !(await store.typegg.retired(parsed.donationId)))) {
       report.deferred++; // the row stays as it is (not noted as a failure): the first run after the pause drains it
       continue;
     }
@@ -498,7 +499,7 @@ export async function reconcileTypegg(deps: { store: Store; objects: TypeggObjec
     return report;
   };
 
-  if (pausedUntil !== null) return skip("paused", `paused until ${pausedUntil} after a restore; deleted no folder and only withdrawn donations' pending files`);
+  if (pausedUntil !== null) return skip("paused", `paused until ${pausedUntil} after a restore; deleted no folder and only retired donations' pending files`);
   if (paused) return skip("paused", "a restore started during the drain; deleted no folder");
 
   // The sweep: re-read the current rows AFTER listing, so a donation committed while we listed is never taken as unreferenced.

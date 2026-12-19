@@ -30,7 +30,7 @@ export const DUMP_TABLES: Record<string, { table: string; class: TableClass }> =
   comment_likes: { table: "comment_likes", class: "state" },
   discord_users: { table: "discord_users", class: "state" }, // [LDB-D10]
   typegg_donations: { table: "typegg_donations", class: "state" }, // [LDB-TG10]
-  typegg_withdrawals: { table: "typegg_withdrawals", class: "state" }, // [LDB-TG17]
+  typegg_retired: { table: "typegg_retired", class: "state" }, // [LDB-TG17]
 };
 
 /** `meta` fields that follow the feed (the author fields follow the authors table, a state table). */

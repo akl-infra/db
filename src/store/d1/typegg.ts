@@ -1,6 +1,6 @@
 // D1 implementation of `TypeggStore` (src/store/port.ts; docs/decisions/34-typegg-donations.md): the ONLY file that
 // reads or writes `typegg_uploads`, `typegg_donations`, `typegg_head` (migrations/0042), `typegg_trash` (migrations/0043,
-// 0044), `typegg_withdrawals` and `typegg_state` (migrations/0044), apart from the dump's pager and restore
+// 0044), `typegg_retired` (migrations/0045) and `typegg_state` (migrations/0044), apart from the dump's pager and restore
 // (store/d1/dump.ts). The swap is one batch: the conditional
 // upsert of the user's single row, then the upload's consumption and the previous files' pending deletes, both
 // conditional on the swap having landed -- deterministic SQL over the database's own state, so a re-executed unit (the
@@ -64,6 +64,14 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
         db
           .prepare("DELETE FROM typegg_uploads WHERE id = ? AND EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?)")
           .bind(r.uploadId, row.typegg_user_id, row.donation_id),
+        // [LDB-TG16] the replaced donation id is retired in the same unit, only if the swap landed (the new id is current)
+        ...(r.previousDonationId === null
+          ? []
+          : [
+              db
+                .prepare("INSERT OR IGNORE INTO typegg_retired (donation_id) SELECT ?1 WHERE EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ?2 AND donation_id = ?3)")
+                .bind(r.previousDonationId, row.typegg_user_id, row.donation_id),
+            ]),
         // [LDB-TG14] the replaced donation's files become pending deletes in the same unit, only if the swap landed
         ...r.trash.map((key) =>
           db
@@ -81,10 +89,11 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
         return false;
       }
       const [, gone] = await db.batch([
-        // [LDB-TG16] the withdrawal itself, under the delete's own condition (so exactly when the row goes), for a later restore
+        // [LDB-TG16] the donation id is retired under the delete's own condition (so exactly when the row goes), for a later
+        // restore: the id alone, never the user id or the time
         db
-          .prepare("INSERT OR IGNORE INTO typegg_withdrawals (donation_id, typegg_user_id, withdrawn_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ?2 AND donation_id = ?1)")
-          .bind(donationId, typeggUserId, nowIso),
+          .prepare("INSERT OR IGNORE INTO typegg_retired (donation_id) SELECT ?1 WHERE EXISTS (SELECT 1 FROM typegg_donations WHERE typegg_user_id = ?2 AND donation_id = ?1)")
+          .bind(donationId, typeggUserId),
         db.prepare("DELETE FROM typegg_donations WHERE typegg_user_id = ? AND donation_id = ?").bind(typeggUserId, donationId),
         uploads,
         // [LDB-TG14] that donation's files become pending deletes in the same unit (never a current donation's)
@@ -94,12 +103,9 @@ export function d1TypeggStore(db: D1Database): TypeggStore {
       ]);
       return (gone!.meta.changes ?? 0) > 0; // the trigger's row counts too (see commit)
     },
-    async withdrawn(typeggUserId, donationId) {
-      // [LDB-TG16] migrations/0044's trigger test: a withdrawal of this user at or after this donation id
-      const row = await db
-        .prepare("SELECT 1 AS hit FROM typegg_withdrawals WHERE typegg_user_id = ? AND donation_id >= ? LIMIT 1")
-        .bind(typeggUserId, donationId)
-        .first<{ hit: number }>();
+    async retired(donationId) {
+      // [LDB-TG16] migrations/0045's trigger test
+      const row = await db.prepare("SELECT 1 AS hit FROM typegg_retired WHERE donation_id = ?").bind(donationId).first<{ hit: number }>();
       return row !== null;
     },
     async trash(keys, nowIso) {
