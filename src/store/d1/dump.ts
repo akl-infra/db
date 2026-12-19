@@ -14,7 +14,7 @@
 // reconstructs rows verbatim from a dump rather than replaying writes
 // through the fold.
 import type { ClientDbRow, Dump } from "../../dump/write";
-import type { AdminDbRow, AuthorDbRow, BanDbRow, CommentLikeDbRow, DiscordUserDbRow, ImportMapDbRow, ImportStateDbRow, LayoutCommentDbRow, LayoutRevDbRow, LikeDbRow, LinkSubmissionDbRow, TypeggDonationDbRow, WpmSubmissionDbRow } from "../../dump/write";
+import type { AdminDbRow, AuthorDbRow, BanDbRow, CommentLikeDbRow, DiscordUserDbRow, ImportMapDbRow, ImportStateDbRow, LayoutCommentDbRow, LayoutRevDbRow, LikeDbRow, LinkSubmissionDbRow, TypeggDonationDbRow, TypeggWithdrawalDbRow, WpmSubmissionDbRow } from "../../dump/write";
 import type { EventDbRow } from "../../core/events";
 import type { FormatDbRow, LayoutDbRow } from "../../core/records";
 import type { DumpStore } from "../port";
@@ -86,7 +86,7 @@ async function pageCommentLikes(db: D1Database): Promise<CommentLikeDbRow[]> {
 export function d1DumpStore(db: D1Database): DumpStore {
   return {
     async tables() {
-      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations] = await Promise.all([
+      const [records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations, typegg_withdrawals] = await Promise.all([
         pageBySingleKey<LayoutDbRow>(db, "layouts", "id"),
         pageByCompositeKey<FormatDbRow>(db, "layout_formats", "layout_id", "lineage"),
         pageByCompositeKey<LayoutRevDbRow>(db, "layout_revs", "layout_id", "n"),
@@ -106,11 +106,13 @@ export function d1DumpStore(db: D1Database): DumpStore {
         pageBySingleKey<DiscordUserDbRow>(db, "discord_users", "id", "id, username, global_name"),
         // [LDB-TG10] metadata rows only; the files live under typegg/ in the bucket and are never read here
         pageBySingleKey<TypeggDonationDbRow>(db, "typegg_donations", "typegg_user_id"),
+        // [LDB-TG17] who withdrew which donation; never `withdrawn_at`
+        pageBySingleKey<TypeggWithdrawalDbRow>(db, "typegg_withdrawals", "donation_id", "donation_id, typegg_user_id"),
       ]);
       // migrations/0041: `name_fold` is derived from `name` (restore recomputes it), so the dump
       // never carries it: the dump format, the frozen seed and every consumer stay byte-identical.
       for (const r of records) delete r.name_fold;
-      return { records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations };
+      return { records, layout_formats, layout_revs, likes, authors, admins, events, import_state, import_map, clients, bans, link_submissions, wpm_submissions, layout_comments, comment_likes, discord_users, typegg_donations, typegg_withdrawals };
     },
 
     // Applies `restoreSql(dump)` via `db.batch()`, chunked at <= 100 statements
@@ -162,9 +164,10 @@ const TABLE_ORDER_DELETE = [
   "discord_users", // [LDB-D10]: dumped (approved WPM typists' names) and restored below; discord_users_head moves by its triggers
   "typegg_uploads", // [LDB-TG10]: private expiring staging rows; never dumped
   "typegg_donations", // [LDB-TG10]: dumped (metadata) and restored below; typegg_head moves by its triggers
-  // NOT typegg_trash, typegg_withdrawals or typegg_state (migrations/0043, 0044): operational, never dumped, and KEPT
-  // across a restore -- pending deletes still have to happen, a withdrawal must outlive a restore of an older dump
-  // (LDB-TG16), and the sweep's pause marker is set by the restore itself (below)
+  // NOT typegg_trash, typegg_withdrawals or typegg_state (migrations/0043, 0044): KEPT across a restore -- pending
+  // deletes still have to happen, a withdrawal must outlive a restore of an older dump (LDB-TG16), and the sweep's pause
+  // marker is set by the restore itself (below). typegg_withdrawals is also dumped (LDB-TG17) and the dump's rows are
+  // ADDED to the kept ones (below), never replacing them
   "auth_cache",
   "ratelimit",
   "nonces", // never dumped (replay guard, <=300s lifetime by construction -- 09 §2.5); deleted here too so a restore starts with no history of recent requests
@@ -179,6 +182,10 @@ const MAX_PARAMS_PER_STMT = 100;
 // [LDB-D10] `discord_users.updated_at` of a restored row: older than any
 // lookup, so LDB-WPM18's freshness check treats the name as due a refresh.
 export const RESTORED_NAME_AT = "1970-01-01T00:00:00.000Z";
+
+// [LDB-TG17] `typegg_withdrawals.withdrawn_at` of a withdrawal restored from a
+// dump (which never carries the time): only the user and the donation id matter.
+export const RESTORED_WITHDRAWAL_AT = "1970-01-01T00:00:00.000Z";
 
 function sqlLit(v: string | number | null): string {
   if (v === null) return "NULL";
@@ -485,6 +492,20 @@ export function restoreSql(dump: Dump): string[] {
     ),
   );
 
+  // [LDB-TG17] migrations/0044: the dump's withdrawals BEFORE its donations, so
+  // the trigger below skips a withdrawn donor's row on ANY database -- a fresh
+  // one too (a disaster rehost), not only in place, where the kept rows already
+  // did. Added to the kept rows (the table is never deleted above; a withdrawal
+  // is never undone), so an older dump restored after a newer one still keeps
+  // the newer one's withdrawals. Absent from a dump written before 0044 (`?? []`).
+  statements.push(
+    ...chunkedInserts(
+      "INSERT INTO typegg_withdrawals",
+      ["donation_id", "typegg_user_id", "withdrawn_at"],
+      (dump.typegg_withdrawals ?? []).map((w) => ({ donation_id: w.donation_id, typegg_user_id: w.typegg_user_id, withdrawn_at: RESTORED_WITHDRAWAL_AT })),
+    ).map((sql) => `${sql} ON CONFLICT (donation_id) DO NOTHING`),
+  );
+
   // [LDB-TG10] migrations/0042: absent from a dump written before it (`?? []`).
   // The inserts move `typegg_head` by its trigger (the `GET /v1/typegg/donations`
   // ETag validator), which only ever has to change, never to match. The files
@@ -493,7 +514,8 @@ export function restoreSql(dump: Dump): string[] {
   // of a donor who withdrew after this dump was written (a withdrawal in
   // typegg_withdrawals, which the restore keeps, naming that donation or a
   // newer one of that user) is skipped by migrations/0044's trigger, row by
-  // row inside each INSERT, so a restore can never bring a withdrawn donor back.
+  // row inside each INSERT, so a restore can never bring a withdrawn donor back
+  // (LDB-TG17: the dump's own withdrawals were inserted just above).
   statements.push(
     ...chunkedInserts(
       "INSERT INTO typegg_donations",

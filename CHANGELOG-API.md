@@ -52,7 +52,8 @@ Uploads and commits for one TypeGG user are limited to 20 an hour (`429 rate_lim
 withdraw never counts against it. New error codes:
 `missing_cap`, `upload_expired`, `upload_mismatch`, `unknown_layout_rev`, `invalid_alts`, `donation_conflict`,
 `typegg_unavailable` (503, a host without the bucket). The dump gains `typegg_donations` (metadata rows, never a
-file body; absent from older dumps). No existing route, field or event changes.
+file body; absent from older dumps) and `typegg_withdrawals` (`{typegg_user_id, donation_id}` of every withdrawn
+donation, so a restore never republishes it; absent from older dumps). No existing route, field or event changes.
 
 ## 1.44 — `shift`: one-shot shift
 

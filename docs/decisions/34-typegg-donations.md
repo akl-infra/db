@@ -121,13 +121,23 @@ resurrecting donor data:
   deletes a row), and a commit's inline delete of the replaced donation's
   files is skipped while it is set (they stay pending for the reconcile).
 - Every withdrawal is recorded (`typegg_withdrawals`: donation id, user,
-  when) in the withdraw's own batch, never dumped and kept by a restore. A
+  when) in the withdraw's own batch, and kept by a restore. A
   `BEFORE INSERT` trigger on `typegg_donations` skips (`RAISE(IGNORE)`) any
   row whose donation id is not newer than a withdrawal recorded for the same
   user, row by row inside each INSERT -- so restoring a dump written before
   a donor withdrew never brings them back, even half-way. A re-donation
   after a withdrawal has a newer id and is unaffected. The records are kept
   indefinitely (a user id and a donation id each, no username).
+- The dump carries the withdrawals too (user id and donation id; never the
+  time), and a restore adds them to the kept ones BEFORE it inserts any
+  donation, so the trigger also holds on a FRESH database -- a disaster
+  rehost, where nothing was kept -- and for a dump whose donations were read
+  just before a withdrawal and its withdrawals just after (no event guards
+  that, LDB-ST2). `scripts/rehost.mjs` refuses a dump that carries donations
+  but no withdrawals (written before this) unless
+  `--accept-missing-withdrawals`. What no dump can hold is a withdrawal made
+  after the newest dump: a restore in place keeps it; a database lost with it
+  cannot.
 - The sweep never deletes a folder newer than its user's (restored) row, so
   the files of donations made after an older dump stay in the bucket, held
   with an alarm, until a person restores the newer state or deletes them by
@@ -185,7 +195,8 @@ typegg write and the file redirect answer `503 typegg_unavailable`.
 ## The dump
 
 `typegg_donations` joins the nightly dump (the metadata rows, whole) and its
-restore. File bodies are never in the dump, and neither are upload rows. A
+restore, and so does `typegg_withdrawals` (user id and donation id; see
+Restores). File bodies are never in the dump, and neither are upload rows. A
 restore onto another bucket keeps the rows, whose file links then 404 until
 the files are copied; a bundle of the files themselves is a later step.
 
