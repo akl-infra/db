@@ -23,6 +23,7 @@ const checkSeqLoss = rehost.checkSeqLoss as (
   acceptLoss: boolean,
 ) => string | null;
 const metaUrlFor = rehost.metaUrlFor as (dbBaseUrl: string | undefined) => string;
+const checkTypeggWithdrawals = rehost.checkTypeggWithdrawals as (dump: Record<string, unknown>, acceptMissing: boolean) => string | null;
 
 describe("[LDB-G16] isProductionTarget: every --remote run", () => {
   it("[LDB-G16] true for --remote, false for --local", () => {
@@ -73,5 +74,23 @@ describe("[LDB-G16] metaUrlFor: DB_BASE_URL overrides the production default", (
   it("[LDB-G16] uses DB_BASE_URL when set, trailing slash tolerated", () => {
     expect(metaUrlFor("https://staging.example.com")).toBe("https://staging.example.com/v1/meta");
     expect(metaUrlFor("https://staging.example.com/")).toBe("https://staging.example.com/v1/meta");
+  });
+});
+
+describe("[LDB-TG17] checkTypeggWithdrawals: a source that cannot say who withdrew is refused", () => {
+  const donation = { typegg_user_id: "u1", donation_id: "01JZZZZZZZZZZZZZZZZZZZZZZZ" };
+  it("[LDB-TG17] a dump with TypeGG donations and no typegg_withdrawals is refused on every target, unless --accept-missing-withdrawals", () => {
+    const refusal = checkTypeggWithdrawals({ typegg_donations: [donation] }, false);
+    expect(refusal).toMatch(/refusing/);
+    expect(refusal).toMatch(/--accept-missing-withdrawals/);
+    expect(checkTypeggWithdrawals({ typegg_donations: [donation] }, true)).toBeNull();
+    expect(parseArgs(["--dump", "x", "--accept-missing-withdrawals"])).toMatchObject({ acceptMissingWithdrawals: true });
+    expect(parseArgs(["--dump", "x"])).toMatchObject({ acceptMissingWithdrawals: false });
+  });
+  it("[LDB-TG17] a dump that carries typegg_withdrawals (even none), or no donation at all (before migrations/0042), passes", () => {
+    expect(checkTypeggWithdrawals({ typegg_donations: [donation], typegg_withdrawals: [] }, false)).toBeNull();
+    expect(checkTypeggWithdrawals({ typegg_donations: [donation], typegg_withdrawals: [{ typegg_user_id: "u2", donation_id: "01J0000000000000000000000Z" }] }, false)).toBeNull();
+    expect(checkTypeggWithdrawals({ typegg_donations: [] }, false)).toBeNull();
+    expect(checkTypeggWithdrawals({}, false)).toBeNull();
   });
 });

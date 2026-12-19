@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `npm run rehost -- --dump <file|url> [--local|--remote] [--force] [--wipe=akl-db] [--accept-loss]`
+// `npm run rehost -- --dump <file|url> [--local|--remote] [--force] [--wipe=akl-db] [--accept-loss] [--accept-missing-withdrawals]`
 // (07-implementation-phase1.md §6 S7; 04-governance.md §4's rehost drill).
 // Applies migrations, then restores a dump's full event log into D1 via
 // `wrangler d1 execute --file` -- `restoreSql()` (src/store/d1/dump.ts)
@@ -23,6 +23,14 @@
 //      lose real event history. Refused unless `--accept-loss` is passed;
 //      both numbers are always printed either way.
 //
+// A third guard applies to every run (LDB-TG17): a dump that carries TypeGG
+// donations but no `typegg_withdrawals` (written before migrations/0044's dump
+// change) cannot tell which donors withdrew, so on a fresh database it would
+// republish them; it is refused before anything runs unless
+// `--accept-missing-withdrawals` is passed. Withdrawals made AFTER the dump was
+// written are in no dump at all: a restore in place keeps them (the table is
+// never deleted), a fresh database cannot have them.
+//
 // Imports `../src/store/d1/dump.ts` directly -- Node 24's native TypeScript
 // support strips its (purely erasable) type annotations at load time, no
 // build step needed for this plain-Node script.
@@ -39,7 +47,7 @@ const DB_ROOT = path.join(SCRIPTS_DIR, "..");
 const RESTORE_SQL_PATH = path.join(DB_ROOT, ".rehost-restore.sql");
 
 export function parseArgs(argv) {
-  const out = { dump: null, remote: false, force: false, wipe: null, acceptLoss: false };
+  const out = { dump: null, remote: false, force: false, wipe: null, acceptLoss: false, acceptMissingWithdrawals: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dump") out.dump = argv[++i];
     else if (argv[i] === "--remote") out.remote = true;
@@ -49,6 +57,7 @@ export function parseArgs(argv) {
     else if (argv[i] === "--wipe") out.wipe = argv[++i];
     else if (argv[i].startsWith("--wipe=")) out.wipe = argv[i].slice("--wipe=".length);
     else if (argv[i] === "--accept-loss") out.acceptLoss = true;
+    else if (argv[i] === "--accept-missing-withdrawals") out.acceptMissingWithdrawals = true;
   }
   return out;
 }
@@ -89,6 +98,22 @@ export function checkSeqLoss(remote, liveSeq, dumpSeq, acceptLoss) {
     );
   }
   return null;
+}
+
+// Guard 3 (every target, LDB-TG17): the source must be able to say which
+// TypeGG donors withdrew. A dump with donation rows and no `typegg_withdrawals`
+// array cannot, so restoring it onto a database without those withdrawals (a
+// fresh one: a disaster rehost) would republish withdrawn donors' rows and
+// usernames. A dump with no donations has nothing to resurrect.
+export function checkTypeggWithdrawals(dump, acceptMissing) {
+  const donations = Array.isArray(dump?.typegg_donations) ? dump.typegg_donations.length : 0;
+  if (donations === 0 || Array.isArray(dump?.typegg_withdrawals) || acceptMissing) return null;
+  return (
+    `rehost.mjs: refusing -- this dump carries ${donations} TypeGG donation(s) but no typegg_withdrawals ` +
+    "(it was written before withdrawals were dumped), so a donor who withdrew could be published again. " +
+    "Restore a newer dump, or pass --accept-missing-withdrawals if the target database still holds its own " +
+    "typegg_withdrawals (a restore in place keeps them) or you have checked the donors by hand."
+  );
 }
 
 // `DB_BASE_URL` (same env var `diff-upstream.mjs`/`reseed-magic.mjs` read)
@@ -139,9 +164,10 @@ async function main() {
     process.exit(1);
   }
   if (!args.dump) {
-    console.log("usage: npm run rehost -- --dump <file|url> [--local|--remote] [--force] [--wipe=akl-db] [--accept-loss]");
+    console.log("usage: npm run rehost -- --dump <file|url> [--local|--remote] [--force] [--wipe=akl-db] [--accept-loss] [--accept-missing-withdrawals]");
     console.log("  (07-implementation-phase1.md §6 S7 / 04-governance.md §4)");
     console.log("  --wipe=akl-db and --accept-loss are required only for a --remote run (production akl-db).");
+    console.log("  --accept-missing-withdrawals restores a dump with TypeGG donations but no typegg_withdrawals (LDB-TG17).");
     process.exit(1);
   }
   const mode = args.remote ? "--remote" : "--local";
@@ -160,6 +186,13 @@ async function main() {
   console.log(
     `rehost.mjs: dump version ${dump.version}, date ${dump.date}, ${dump.records.length} records, ${dump.events.length} events`,
   );
+
+  // Guard 3 (every target): refused before a single migration is applied.
+  const withdrawalsRefusal = checkTypeggWithdrawals(dump, args.acceptMissingWithdrawals);
+  if (withdrawalsRefusal) {
+    console.error(withdrawalsRefusal);
+    process.exit(1);
+  }
 
   console.log(`rehost.mjs: applying migrations (${mode})`);
   wrangler(["d1", "migrations", "apply", d1Name, mode]);
