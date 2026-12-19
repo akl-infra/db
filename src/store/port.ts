@@ -341,14 +341,16 @@ export interface TypeggDonationRow {
 }
 
 /**
- * A TypeGG object waiting to be deleted (`typegg_trash`, migrations/0043): operational, never dumped. `key` is relative
- * to the bucket's `typegg/` prefix (`donations/<user>/<donationId>/<kind>.ndjson.gz`).
+ * A TypeGG object waiting to be deleted (`typegg_trash`, migrations/0043, 0044): operational, never dumped, kept across a
+ * restore. `key` is relative to the bucket's `typegg/` prefix (`donations/<user>/<donationId>/<kind>.ndjson.gz`);
+ * `attempts`/`tried_at` count and date the reconcile's failed deletes of it (0 and null until one fails).
  */
-export interface TypeggTrashRow { key: string; created_at: string }
+export interface TypeggTrashRow { key: string; created_at: string; attempts: number; tried_at: string | null }
 
 /**
- * The one module over `typegg_uploads`, `typegg_donations`, `typegg_head` and `typegg_trash` (D1: store/d1/typegg.ts;
- * docs/decisions/34-typegg-donations.md). The verbs and their checks live in core/typegg.ts.
+ * The one module over `typegg_uploads`, `typegg_donations`, `typegg_head`, `typegg_trash`, `typegg_withdrawals` and
+ * `typegg_state` (D1: store/d1/typegg.ts; docs/decisions/34-typegg-donations.md). The verbs and their checks live in
+ * core/typegg.ts.
  */
 export interface TypeggStore {
   /** single. A new staged upload. */
@@ -374,7 +376,9 @@ export interface TypeggStore {
    * atomic. Delete the user's donation if it is still `donationId` (null = the caller saw none: no donation row is touched),
    * and every staged upload of theirs; record `trash` (that donation's file keys) as pending deletes at `nowIso` unless a
    * donation with that id is current (when the row did not go because ANOTHER donation is current, its keys are still
-   * not live: recording them is harmless). Answers whether a donation row went.
+   * not live: recording them is harmless); and, only when the row went, record the withdrawal (`typegg_withdrawals`:
+   * user, donation id, `nowIso`), which a later restore honours (a restored row of that user whose donation id is not
+   * newer than a recorded withdrawal is never inserted). Answers whether a donation row went.
    */
   withdraw(typeggUserId: string, donationId: string | null, trash: string[], nowIso: string): Promise<boolean>;
   /**
@@ -382,10 +386,22 @@ export interface TypeggStore {
    * under a CURRENT donation's folder (`donations/<user>/<donationId>/`) is never recorded.
    */
   trash(keys: string[], nowIso: string): Promise<void>;
-  /** strong, read. Up to `limit` pending deletes, oldest first (created_at, then key). */
+  /**
+   * strong, read. Up to `limit` pending deletes, rotating: never-tried rows first, then the least recently tried
+   * (tried_at), each oldest first (created_at, then key) -- so rows whose deletes keep failing cannot starve newer ones.
+   */
   trashed(limit: number): Promise<TypeggTrashRow[]>;
   /** atomic. Forget pending deletes (their objects are gone, or belong to a current donation). */
   untrash(keys: string[]): Promise<void>;
+  /** atomic. Note a failed delete of each pending key at `nowIso` (attempts + 1, tried_at = nowIso); a key not pending is ignored. */
+  retryLater(keys: string[], nowIso: string): Promise<void>;
+  /**
+   * strong, read. The reconcile sweep's pause marker (`typegg_state` key `sweep_pause`), or null: `"restore"` as a
+   * restore writes it (first, before it deletes anything), or the ISO instant until which the sweep stays paused.
+   */
+  sweepPause(): Promise<string | null>;
+  /** single. Set (or, with null, clear) the sweep's pause marker. */
+  setSweepPause(value: string | null): Promise<void>;
   /** single. Drop upload rows that expired before `beforeIso`; answers how many. */
   pruneUploads(beforeIso: string): Promise<number>;
 }
