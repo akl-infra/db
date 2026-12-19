@@ -1,0 +1,28 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/typegg/uploads",
+    "bearer": "conformance-owner-token",
+    "body": {
+      "typeggUserId": "conformance_tg",
+      "files": [
+        {
+          "kind": "raw",
+          "bytes": 3,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "error": "missing_cap",
+      "message": "this route needs a registered client holding the 'typegg:donate' cap, signing without X-Akl-Actor",
+      "cap": "typegg:donate"
+    }
+  }
+}

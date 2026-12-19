@@ -1,4 +1,4 @@
-// The TypeGG object port (docs/decisions/34-typegg-donations.md, LDB-TG8): the race files of TypeGG donations, in the
+// The TypeGG object port (docs/decisions/34-typegg-donations.md, LDB-TG13): the race files of TypeGG donations, in the
 // data bucket's `typegg/` area and nowhere else. Deliberately separate from `BlobStore` (platform/port.ts), which is
 // hard-prefixed to `dumps/` and can neither list nor delete: this port can delete, so it only ever names keys of the two
 // shapes below, checked by `assertTypeggKey` before any implementation sends anything.

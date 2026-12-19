@@ -209,6 +209,8 @@ section for the invariants it used to satisfy.
 | `TEST_ROUTES` | test-only miniflare binding | `src/index.ts`'s throwaway `/v1/__test/write` route | set unconditionally in `vitest.config.ts`; never present outside tests |
 | `TEST_MIGRATIONS` | test-only miniflare binding | `tests/setup-workers.ts` | built from `migrations/` by `vitest.config.ts` at test-run time; never present outside tests |
 | `TEST_REHOST_DUMP_URL` | test-only miniflare binding | `tests/rehost.test.ts` (S7) | threads the real `REHOST_DUMP_URL` env var (set only by db.yml's `daily` job) into the miniflare Worker; empty string locally, so `npm test` always runs the local (cron-driven) half of the rehost drill |
+| `TEST_TYPEGG_OBJECTS` | test-only env property | `src/platform/workers.ts`'s `typeggHatch` (the TypeGG bucket, LDB-TG*) | a `MemoryTypeggObjects` set on `env` by `tests/api/typegg.test.ts`; never present outside tests (production's bucket is `DATA_BUCKET` on the Lambda host) |
+| `TEST_TYPEGG_LIMIT` | test-only env property | `src/routes/typegg.ts` (the per-TypeGG-user write limit, LDB-TG9) | set per test by `tests/api/typegg.test.ts`; never present outside tests (production uses `TYPEGG_USER_LIMIT`, 20 per hour) |
 
 ## Discord moderation bot rollout
 

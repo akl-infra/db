@@ -1,0 +1,35 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/v1/typegg/donations",
+    "body": {
+      "uploadId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "typeggUserId": "conformance_tg",
+      "username": "conformance",
+      "races": 1,
+      "firstRaceAt": null,
+      "lastRaceAt": null,
+      "segments": [
+        {
+          "layoutId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "layoutRev": 1,
+          "from": "2026-01-01",
+          "to": null,
+          "board": "ortho",
+          "altsMode": "none"
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json",
+      "WWW-Authenticate": "Bearer"
+    },
+    "body": {
+      "error": "unauthorized",
+      "message": "authentication required"
+    }
+  }
+}

@@ -1,3 +1,12 @@
+import typeggList200 from "./typegg/list-200.json" with { type: "json" };
+import typeggFile400 from "./typegg/file-400-bad_request.json" with { type: "json" };
+import typeggFile404 from "./typegg/file-404.json" with { type: "json" };
+import typeggUploads401 from "./typegg/uploads-401-unauthorized.json" with { type: "json" };
+import typeggUploads403 from "./typegg/uploads-403-missing_cap.json" with { type: "json" };
+import typeggDonations401 from "./typegg/donations-401-unauthorized.json" with { type: "json" };
+import typeggDonations403 from "./typegg/donations-403-missing_cap.json" with { type: "json" };
+import typeggWithdraw401 from "./typegg/withdraw-401-unauthorized.json" with { type: "json" };
+import typeggWithdraw403 from "./typegg/withdraw-403-missing_cap.json" with { type: "json" };
 import wpmDiscordMessage401 from "./wpm/discord-message-401.json" with { type: "json" };
 import wpmDiscordMessage404 from "./wpm/discord-message-404.json" with { type: "json" };
 import wpmSubmission401 from "./wpm/submission-401.json" with { type: "json" };
@@ -1151,6 +1160,17 @@ export const CASES: ConformanceCase[] = [
   ...CLIENT_LANE_CASES,
 
   ...MODERATION_CASES,
+  // API 1.45 (docs/decisions/34-typegg-donations.md): what a request without the portal's signature sees. The service lane
+  // itself (a signed typegg:donate client and a bucket) is exercised end to end by tests/api/typegg.test.ts (LDB-TG*).
+  kase("typegg/list-200", "/v1/typegg/donations", typeggList200),
+  kase("typegg/file-400-bad_request", "/v1/typegg/donations/:username/:kind", typeggFile400),
+  kase("typegg/file-404", "/v1/typegg/donations/:username/:kind", typeggFile404),
+  kase("typegg/uploads-401-unauthorized", "/v1/typegg/uploads", typeggUploads401),
+  kase("typegg/uploads-403-missing_cap", "/v1/typegg/uploads", typeggUploads403),
+  kase("typegg/donations-401-unauthorized", "/v1/typegg/donations", typeggDonations401),
+  kase("typegg/donations-403-missing_cap", "/v1/typegg/donations", typeggDonations403),
+  kase("typegg/withdraw-401-unauthorized", "/v1/typegg/donations/:typeggUserId", typeggWithdraw401),
+  kase("typegg/withdraw-403-missing_cap", "/v1/typegg/donations/:typeggUserId", typeggWithdraw403),
   kase("admin-comment-queue/reopen-401-unauthorized", "/v1/admin/comment-queue/:id/reopen", commentreopen401, true),
   kase("admin-comment-queue/reopen-403-not_admin", "/v1/admin/comment-queue/:id/reopen", commentreopen403, true),
   kase("admin-comment-queue/reopen-404-not_found", "/v1/admin/comment-queue/:id/reopen", commentreopen404, true),

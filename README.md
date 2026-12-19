@@ -43,6 +43,18 @@ curl --fail "https://api.akldb.org/v1/layouts?format=spark/1&full=1" \
   > user-layouts.json
 ```
 
+### Download donated typing data
+
+TypeGG players can donate their race history, with the layouts they typed it
+on, to a CC0 dataset (API 1.45). List the donations, then download one donor's
+races (a gzipped file, one race per line):
+
+```sh
+curl --fail "https://api.akldb.org/v1/typegg/donations"
+curl --fail --location --output races.ndjson.gz \
+  "https://api.akldb.org/v1/typegg/donations/<username>/raw"
+```
+
 ## Edit through the API
 
 Writes need a Discord access token or a registered client. To edit a layout you
@@ -92,3 +104,4 @@ through a strict reader, so a new shape in `spark/1` or the API can stop its syn
   including deployment, backups, and operations.
 - [Spark format specification](docs/decisions/22-spark-spec.md).
 - [Original Spark plan and ledger](docs/decisions/20-spark.md).
+- [TypeGG donations](docs/decisions/34-typegg-donations.md): how donations are uploaded, replaced and withdrawn.
