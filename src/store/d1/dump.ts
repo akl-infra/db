@@ -162,6 +162,7 @@ const TABLE_ORDER_DELETE = [
   "discord_users", // [LDB-D10]: dumped (approved WPM typists' names) and restored below; discord_users_head moves by its triggers
   "typegg_uploads", // [LDB-TG10]: private expiring staging rows; never dumped
   "typegg_donations", // [LDB-TG10]: dumped (metadata) and restored below; typegg_head moves by its triggers
+  "typegg_trash", // [LDB-TG14]: pending deletes of objects in the bucket the dump came from; never dumped (the reconcile's sweep still finds them)
   "auth_cache",
   "ratelimit",
   "nonces", // never dumped (replay guard, <=300s lifetime by construction -- 09 §2.5); deleted here too so a restore starts with no history of recent requests

@@ -1,4 +1,4 @@
-// The nightly job set (07 §6 S7's dump + 09 §3 T1's three prunes): run
+// The nightly job set (07 §6 S7's dump + 09 §3 T1's three prunes + the TypeGG reconcile, LDB-TG14): run
 // together at the `hour=3, minute=0` slot of the one `*/5 * * * *` cron
 // trigger (`src/index.ts`'s `scheduled()`) AND, since Cloudflare's cron
 // dispatch is not currently firing for this account and `wrangler dev
@@ -20,8 +20,10 @@ import { pruneIdempotency } from "./idempotency";
 import { runJob } from "./jobs";
 import { pruneRateLimits } from "./ratelimit";
 import type { Clock } from "./time";
+import { reconcileTypegg } from "./typegg";
+import { platformFor } from "../app";
 
-export type NightlyJobName = "prune-auth-cache" | "prune-rate-limits" | "prune-nonces" | "prune-idempotency" | "write-dump";
+export type NightlyJobName = "prune-auth-cache" | "prune-rate-limits" | "prune-nonces" | "prune-idempotency" | "typegg-reconcile" | "write-dump";
 export type NightlyJobStatus = "ok" | "error";
 
 export interface NightlyResult {
@@ -38,6 +40,7 @@ export async function runNightly(env: Bindings, now: Clock): Promise<NightlyResu
     "prune-rate-limits": "ok",
     "prune-nonces": "ok",
     "prune-idempotency": "ok",
+    "typegg-reconcile": "ok",
     "write-dump": "ok",
   };
   let dump: Awaited<ReturnType<typeof writeDump>> | null = null;
@@ -49,6 +52,16 @@ export async function runNightly(env: Bindings, now: Clock): Promise<NightlyResu
   // `IDEMPOTENCY_WINDOW_MS`) -- housekeeping only, correctness never
   // depends on this job having run (see that module's own comment).
   if (!(await runJob("prune-idempotency", () => pruneIdempotency(env.DB, now)))) jobs["prune-idempotency"] = "error";
+  // [LDB-TG14] TypeGG donation files: retry the pending deletes, sweep unreferenced objects past their safety window.
+  // A host without the typegg bucket (Workers) has nothing to do; the job still reports "ok".
+  if (
+    !(await runJob("typegg-reconcile", async () => {
+      const p = platformFor(env, undefined);
+      await reconcileTypegg({ store: p.store, objects: p.typegg, now });
+    }))
+  ) {
+    jobs["typegg-reconcile"] = "error";
+  }
   if (
     !(await runJob("write-dump", async () => {
       dump = await writeDump(env, now);

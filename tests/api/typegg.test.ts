@@ -1,7 +1,7 @@
-// [LDB-TG1..LDB-TG10, LDB-TG12] TypeGG donations (docs/decisions/34-typegg-donations.md), black-box via SELF.fetch with
+// [LDB-TG1..LDB-TG10, LDB-TG12, LDB-TG14, LDB-TG15] TypeGG donations (docs/decisions/34-typegg-donations.md), black-box via SELF.fetch with
 // the bucket played by MemoryTypeggObjects (env.TEST_TYPEGG_OBJECTS): the service lane and its cap, the upload ->
 // PUT -> commit flow, atomicity of a failed commit, replace and withdraw, the list's ETag, the per-user limit, the
-// dump, and the file redirect.
+// dump and its restore, the file redirect, pending deletes and the nightly reconcile, and an ambiguous swap.
 import { SELF, env, store, testStore } from "../harness";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
@@ -13,6 +13,11 @@ import { restoreSql } from "../../src/store/d1/dump";
 import { STATE_TABLES } from "../../src/replica/shadow/apply";
 import { DUMP_TABLES } from "../../src/replica/shadow/checksum";
 import { MemoryTypeggObjects } from "../../src/platform/typegg";
+import { commitDonation, reconcileTypegg, SWEEP_MAX_DELETES, SWEEP_MIN_AGE_SECONDS } from "../../src/core/typegg";
+import { runNightly } from "../../src/core/nightly";
+import type { Actor } from "../../src/auth/actor";
+import type { Store } from "../../src/store/port";
+import type { Dump } from "../../src/dump/write";
 import { serviceCapFor, SERVICE_ROUTES } from "../../src/auth/service";
 import type { Bindings } from "../../src/env";
 import { generateKeyPair, seedClient, signHeaders } from "../auth/client-support";
@@ -426,6 +431,22 @@ describe("commit (TG3, TG4)", () => {
     expect(res.status).toBe(200);
     expect(errors.mock.calls.filter((c) => String(c[0]).startsWith("akldb-alarm: typegg-orphan: typegg/")).length).toBe(1);
     errors.mockRestore();
+    // [LDB-TG14] a replaced donation's file whose delete fails stays pending (a staging copy is not recorded: it expires by lifecycle)
+    const realDelete = objects.delete.bind(objects);
+    objects.delete = async (key) => {
+      if (key.startsWith("donations/")) throw new Error("injected");
+      return realDelete(key);
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const again = await commit(uid, await stage(uid));
+    quiet.mockRestore();
+    objects.delete = realDelete;
+    expect(again.status).toBe(200);
+    const current = ((await again.json()) as DonationWire).donationId;
+    const pending = (await testStore.rows<{ key: string }>("typegg_trash")).map((r) => r.key).filter((k) => k.startsWith(`donations/${uid}/`));
+    expect(pending.length).toBe(1);
+    expect(pending[0]).not.toContain(current);
+    expect(objects.keys(`donations/${uid}/`)).toContain(pending[0]);
   });
 });
 
@@ -437,13 +458,17 @@ describe("the store's swap is conditional (TG4)", () => {
     const s = await stage(uid);
     const base = { typegg_user_id: uid, username: "x", races: 1, first_race_at: null, last_race_at: null, segments_json: "[]", files_json: "{}", clean_engine: null, via: "client:t", created_at: clock() };
     // the commit saw no donation (or a different one) while there is one: no swap
-    expect(await store.typegg.commit({ row: { ...base, donation_id: ulid() }, uploadId: s.uploadId, nowIso: clock(), previousDonationId: null })).toBe(false);
-    expect(await store.typegg.commit({ row: { ...base, donation_id: ulid() }, uploadId: s.uploadId, nowIso: clock(), previousDonationId: ulid() })).toBe(false);
+    const liveKey = `donations/${uid}/${row!.donation_id}/raw.ndjson.gz`;
+    expect(await store.typegg.commit({ row: { ...base, donation_id: ulid() }, uploadId: s.uploadId, nowIso: clock(), previousDonationId: null, trash: [liveKey] })).toBe(false);
+    expect(await store.typegg.commit({ row: { ...base, donation_id: ulid() }, uploadId: s.uploadId, nowIso: clock(), previousDonationId: ulid(), trash: [liveKey] })).toBe(false);
     // a withdraw that saw another donation, or none, deletes no donation
-    expect(await store.typegg.withdraw(uid, ulid())).toBe(false);
-    expect(await store.typegg.withdraw(uid, null)).toBe(false);
+    expect(await store.typegg.withdraw(uid, null, [liveKey], clock())).toBe(false);
     expect((await testStore.rows<{ donation_id: string }>("typegg_donations", { typegg_user_id: uid })).map((r) => r.donation_id)).toEqual([row!.donation_id]);
-    expect(await store.typegg.withdraw(uid, row!.donation_id)).toBe(true);
+    // [LDB-TG14] and none of them recorded the live donation's file as a pending delete
+    expect(await testStore.rows("typegg_trash", { key: liveKey })).toEqual([]);
+    expect(await store.typegg.withdraw(uid, row!.donation_id, [liveKey], clock())).toBe(true);
+    expect((await testStore.rows<{ key: string }>("typegg_trash", { key: liveKey })).map((r) => r.key)).toEqual([liveKey]);
+    await store.typegg.untrash([liveKey]);
   });
 });
 
@@ -557,14 +582,20 @@ describe("the public list (TG8)", () => {
 });
 
 describe("the per-user limit (TG9)", () => {
-  it("[LDB-TG9] writes for one TypeGG user past the limit are refused 429 (scope typegg_user); other users are not", async () => {
+  it("[LDB-TG9] uploads and commits for one TypeGG user past the limit are refused 429 (scope typegg_user); other users are not; a withdraw never is", async () => {
     bindings.TEST_TYPEGG_LIMIT = 3;
     const uid = newUser();
-    for (let i = 0; i < 3; i++) expect((await send("POST", "/v1/typegg/uploads", { typeggUserId: uid, files: [{ kind: "raw", bytes: 1, sha256: "a".repeat(64) }] })).status).toBe(200);
+    const s = await stage(uid);
+    expect((await commit(uid, s)).status).toBe(200);
+    expect((await send("POST", "/v1/typegg/uploads", { typeggUserId: uid, files: [{ kind: "raw", bytes: 1, sha256: "a".repeat(64) }] })).status).toBe(200);
     const fourth = await send("POST", "/v1/typegg/uploads", { typeggUserId: uid, files: [{ kind: "raw", bytes: 1, sha256: "a".repeat(64) }] });
     expect(fourth.status).toBe(429);
     expect(await fourth.json()).toMatchObject({ error: "rate_limited", scope: "typegg_user" });
-    expect((await send("DELETE", `/v1/typegg/donations/${uid}`)).status).toBe(429);
+    expect((await commit(uid, s)).status).toBe(429);
+    // past the limit, the donor can still take their data back, as often as they ask
+    for (let i = 0; i < 3; i++) expect((await send("DELETE", `/v1/typegg/donations/${uid}`)).status).toBe(204);
+    expect(await testStore.rows("typegg_donations", { typegg_user_id: uid })).toEqual([]);
+    expect(objects.keys(`donations/${uid}/`)).toEqual([]);
     const other = newUser();
     expect((await send("POST", "/v1/typegg/uploads", { typeggUserId: other, files: [{ kind: "raw", bytes: 1, sha256: "a".repeat(64) }] })).status).toBe(200);
   });
@@ -594,6 +625,222 @@ describe("the dump (TG10)", () => {
   });
 });
 
+describe("pending deletes and the reconcile (TG14)", () => {
+  const deps = () => ({ store, objects, now: clock });
+  const old = (key: string): void => void objects.modified.set(key, nowMs - (SWEEP_MIN_AGE_SECONDS + 60) * 1000);
+  const trashKeys = async (prefix: string): Promise<string[]> => (await testStore.rows<{ key: string }>("typegg_trash")).map((r) => r.key).filter((k) => k.startsWith(prefix)).sort();
+
+  it("[LDB-TG14] a withdraw whose deletes fail still removes the row; its files stay pending and the reconcile deletes them and clears the rows", async () => {
+    const uid = newUser();
+    const d = (await (await commit(uid, await stage(uid, { clean: true }))).json()) as DonationWire;
+    const keys = objects.keys(`donations/${uid}/`);
+    expect(keys.length).toBe(2);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    objects.failNext.push("delete", "delete");
+    expect((await send("DELETE", `/v1/typegg/donations/${uid}`)).status).toBe(204);
+    errors.mockRestore();
+    expect(await testStore.rows("typegg_donations", { typegg_user_id: uid })).toEqual([]);
+    expect(objects.keys(`donations/${uid}/`)).toEqual(keys);
+    expect(await trashKeys(`donations/${uid}/`)).toEqual(keys);
+    const r = await reconcileTypegg(deps());
+    expect(r).toMatchObject({ failed: 0, sweepSkipped: null });
+    expect(r!.drained).toBeGreaterThanOrEqual(2);
+    expect(objects.keys(`donations/${uid}/`)).toEqual([]);
+    expect(await trashKeys(`donations/${uid}/`)).toEqual([]);
+    expect(d.donationId).toBeTruthy();
+  });
+
+  it("[LDB-TG14] a successful replace or withdraw leaves no pending row behind", async () => {
+    const uid = newUser();
+    await commit(uid, await stage(uid));
+    await commit(uid, await stage(uid));
+    expect(await trashKeys(`donations/${uid}/`)).toEqual([]);
+    expect((await send("DELETE", `/v1/typegg/donations/${uid}`)).status).toBe(204);
+    expect(await trashKeys(`donations/${uid}/`)).toEqual([]);
+  });
+
+  it("[LDB-TG14] a copy that lands on S3 after the commit gave up on it is deleted: every target is recorded, and the reconcile removes the late arrival", async () => {
+    const uid = newUser();
+    const first = (await (await commit(uid, await stage(uid))).json()) as DonationWire;
+    const before = objects.keys(`donations/${uid}/`);
+    const s = await stage(uid, { clean: true });
+    const realCopy = objects.copy.bind(objects);
+    const late: Array<() => Promise<void>> = [];
+    objects.copy = async (from, to) => {
+      if (from.endsWith("raw.ndjson.gz")) {
+        late.push(() => realCopy(from, to)); // S3 finishes this one after our side timed out
+        throw new Error("The operation was aborted due to timeout");
+      }
+      return realCopy(from, to);
+    };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await commit(uid, s);
+    errors.mockRestore();
+    objects.copy = realCopy;
+    expect(res.status).toBe(503);
+    expect((await list()).donations.find((x) => x.typeggUserId === uid)).toEqual(first);
+    expect(objects.keys(`donations/${uid}/`)).toEqual(before); // the clean copy that answered is gone again
+    const pending = await trashKeys(`donations/${uid}/`);
+    expect(pending.length).toBe(2); // raw AND clean, not only the copy that answered
+    expect(pending.every((k) => !k.includes(first.donationId))).toBe(true);
+    await late[0]!(); // ... and now the raw copy lands
+    expect(objects.keys(`donations/${uid}/`).length).toBe(before.length + 1);
+    await reconcileTypegg(deps());
+    expect(objects.keys(`donations/${uid}/`)).toEqual(before);
+    expect(await trashKeys(`donations/${uid}/`)).toEqual([]);
+  });
+
+  it("[LDB-TG14] the sweep deletes an unreferenced donation object once it is past the safety window, and never a current donation's or a young one", async () => {
+    const uid = newUser();
+    const d = (await (await commit(uid, await stage(uid))).json()) as DonationWire;
+    const live = `donations/${uid}/${d.donationId}/raw.ndjson.gz`;
+    const orphanOld = `donations/${uid}/${ulid()}/raw.ndjson.gz`; // a crash after the copies, before the swap
+    const orphanYoung = `donations/${uid}/${ulid()}/raw.ndjson.gz`; // a commit still in flight
+    objects.plant(orphanOld, enc.encode("old"));
+    objects.plant(orphanYoung, enc.encode("young"));
+    old(orphanOld);
+    old(live);
+    const r = await reconcileTypegg(deps());
+    expect(r).toMatchObject({ sweepSkipped: null });
+    expect(objects.keys(`donations/${uid}/`)).toEqual([live, orphanYoung].sort());
+    nowMs += (SWEEP_MIN_AGE_SECONDS + 1) * 1000;
+    try {
+      await reconcileTypegg(deps());
+      expect(objects.keys(`donations/${uid}/`)).toEqual([live]);
+    } finally {
+      nowMs -= (SWEEP_MIN_AGE_SECONDS + 1) * 1000;
+    }
+  });
+
+  it("[LDB-TG14] a pending row for a current donation's file is forgotten, never deleted; the store refuses to record one", async () => {
+    const uid = newUser();
+    const d = (await (await commit(uid, await stage(uid))).json()) as DonationWire;
+    const live = `donations/${uid}/${d.donationId}/raw.ndjson.gz`;
+    await store.typegg.trash([live], clock());
+    expect(await trashKeys(live)).toEqual([]);
+    await testStore.insert("typegg_trash", { key: live, created_at: clock() }); // as if written before the donation landed
+    const r = await reconcileTypegg(deps());
+    expect(r!.kept).toBeGreaterThanOrEqual(1);
+    expect(objects.keys(`donations/${uid}/`)).toEqual([live]);
+    expect(await trashKeys(live)).toEqual([]);
+  });
+
+  it("[LDB-TG14] the sweep deletes nothing (and alarms) when the listing is cut short or more than SWEEP_MAX_DELETES objects look unreferenced", async () => {
+    const uid = newUser();
+    const keys = Array.from({ length: SWEEP_MAX_DELETES + 1 }, () => `donations/${uid}/${ulid()}/raw.ndjson.gz`);
+    for (const k of keys) {
+      objects.plant(k, enc.encode("x"));
+      old(k);
+    }
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await reconcileTypegg(deps())).toMatchObject({ swept: 0, sweepSkipped: "too_many" });
+    expect(objects.keys(`donations/${uid}/`).length).toBe(keys.length);
+    const realList = objects.listDonations.bind(objects);
+    objects.listDonations = async (max) => ({ ...(await realList(max)), truncated: true });
+    expect(await reconcileTypegg(deps())).toMatchObject({ swept: 0, sweepSkipped: "list_truncated" });
+    objects.listDonations = realList;
+    expect(errors.mock.calls.filter((c) => String(c[0]).startsWith("akldb-alarm: typegg-sweep:")).length).toBe(2);
+    errors.mockRestore();
+    expect(objects.keys(`donations/${uid}/`).length).toBe(keys.length);
+  });
+
+  it("[LDB-TG14] the nightly job set runs the reconcile (typegg-reconcile), and without a bucket it has nothing to do", async () => {
+    const uid = newUser();
+    const orphan = `donations/${uid}/${ulid()}/raw.ndjson.gz`;
+    objects.plant(orphan, enc.encode("x"));
+    old(orphan);
+    const result = await runNightly(bindings, clock);
+    expect(result.jobs["typegg-reconcile"]).toBe("ok");
+    expect(objects.keys(`donations/${uid}/`)).toEqual([]);
+    expect(await reconcileTypegg({ store, objects: undefined, now: clock })).toBeNull();
+  });
+});
+
+describe("an ambiguous swap (TG15)", () => {
+  const portal: Actor = { user_id: `client:${CAP_CLIENT}`, name: `client:${CAP_CLIENT}`, via: `client:${CAP_CLIENT}`, admin: false, banned: false, source_client: `client:${CAP_CLIENT}`, client_caps: "typegg:donate", service: "typegg:donate" };
+
+  /** The store with `typegg.commit` replaced. */
+  function storeWith(commitImpl: Store["typegg"]["commit"]): Store {
+    return { ...store, typegg: { ...store.typegg, commit: commitImpl } } as Store;
+  }
+
+  async function setup(): Promise<{ uid: string; first: DonationWire; s: Staged }> {
+    const uid = newUser();
+    const first = (await (await commit(uid, await stage(uid))).json()) as DonationWire;
+    return { uid, first, s: await stage(uid) };
+  }
+
+  it("[LDB-TG15] the swap landed but the call threw: the commit reads back, answers the new donation, and deletes the replaced files, never the new ones", async () => {
+    const { uid, first, s } = await setup();
+    const wrapped = storeWith(async (r) => {
+      await store.typegg.commit(r);
+      throw new Error("ambiguous: the connection dropped after the write");
+    });
+    const d = await commitDonation({ store: wrapped, objects, now: clock, ulid }, portal, donationBody(uid, s.uploadId) as never);
+    expect(d.donationId).not.toBe(first.donationId);
+    expect((await list()).donations.find((x) => x.typeggUserId === uid)!.donationId).toBe(d.donationId);
+    expect(objects.keys(`donations/${uid}/`)).toEqual([`donations/${uid}/${d.donationId}/raw.ndjson.gz`]);
+    expect((await testStore.rows<{ key: string }>("typegg_trash")).filter((r) => r.key.startsWith(`donations/${uid}/`))).toEqual([]);
+  });
+
+  it("[LDB-TG15] the call threw and the swap did not land (yet): the error stands, the new files are NOT deleted inline but recorded; the reconcile deletes them only while they stay unreferenced", async () => {
+    const { uid, first, s } = await setup();
+    let pendingRow: Parameters<Store["typegg"]["commit"]>[0] | undefined;
+    const wrapped = storeWith(async (r) => {
+      pendingRow = r;
+      throw new Error("ambiguous: timed out");
+    });
+    await expect(commitDonation({ store: wrapped, objects, now: clock, ulid }, portal, donationBody(uid, s.uploadId) as never)).rejects.toThrow(/ambiguous/);
+    const newKey = `donations/${uid}/${pendingRow!.row.donation_id}/raw.ndjson.gz`;
+    expect(objects.keys(`donations/${uid}/`)).toContain(newKey); // not deleted inline: the write might still land
+    expect((await list()).donations.find((x) => x.typeggUserId === uid)!.donationId).toBe(first.donationId);
+    expect((await testStore.rows<{ key: string }>("typegg_trash", { key: newKey })).length).toBe(1);
+
+    // (a) it lands late: the reconcile keeps the files and forgets the pending row
+    expect(await store.typegg.commit(pendingRow!)).toBe(true);
+    await reconcileTypegg({ store, objects, now: clock });
+    expect(objects.keys(`donations/${uid}/`)).toContain(newKey);
+    expect(await testStore.rows("typegg_trash", { key: newKey })).toEqual([]);
+  });
+
+  it("[LDB-TG15] the call threw and the swap never lands: the reconcile deletes the new files and leaves the previous donation whole", async () => {
+    const { uid, first, s } = await setup();
+    const before = objects.keys(`donations/${uid}/`);
+    const wrapped = storeWith(async () => {
+      throw new Error("ambiguous: timed out");
+    });
+    await expect(commitDonation({ store: wrapped, objects, now: clock, ulid }, portal, donationBody(uid, s.uploadId) as never)).rejects.toThrow(/ambiguous/);
+    expect(objects.keys(`donations/${uid}/`).length).toBe(before.length + 1);
+    await reconcileTypegg({ store, objects, now: clock });
+    expect(objects.keys(`donations/${uid}/`)).toEqual(before);
+    expect((await list()).donations.find((x) => x.typeggUserId === uid)).toEqual(first);
+  });
+});
+
+describe("two commits for one user at once (TG4)", () => {
+  it("[LDB-TG4] [LDB-TG14] two commits interleaving at the route level leave exactly one current donation, its files and no orphan", async () => {
+    const uid = newUser();
+    await commit(uid, await stage(uid));
+    const a = await stage(uid);
+    const b = await stage(uid);
+    const realCopy = objects.copy.bind(objects);
+    // both requests reach their copies before either swaps
+    objects.copy = async (from, to) => {
+      await new Promise((r) => setTimeout(r, 25));
+      return realCopy(from, to);
+    };
+    const [ra, rb] = await Promise.all([commit(uid, a), commit(uid, b)]);
+    objects.copy = realCopy;
+    // both read the same previous donation, so exactly one swap lands and the other is a conflict that changed nothing
+    expect([ra.status, rb.status].sort()).toEqual([200, 409]);
+    for (const r of [ra, rb]) if (r.status === 409) expect(await r.json()).toMatchObject({ error: "donation_conflict" });
+    const rows = await testStore.rows<{ donation_id: string }>("typegg_donations", { typegg_user_id: uid });
+    expect(rows.length).toBe(1);
+    expect(objects.keys(`donations/${uid}/`)).toEqual([`donations/${uid}/${rows[0]!.donation_id}/raw.ndjson.gz`]);
+    expect((await testStore.rows<{ key: string }>("typegg_trash")).filter((r) => r.key.startsWith(`donations/${uid}/`))).toEqual([]);
+  });
+});
+
 describe("the file redirect (TG12)", () => {
   it("[LDB-TG12] a donor's file is a 302 to a 5-minute presigned GET; an unknown donor, file or kind is not", async () => {
     const uid = newUser();
@@ -607,6 +854,22 @@ describe("the file redirect (TG12)", () => {
     expect((await SELF.fetch(`https://example.com/v1/typegg/donations/Name_${uid}/zip`, { redirect: "manual" })).status).toBe(400);
   });
 
+  it("[LDB-TG12] usernames that differ only in ASCII case resolve deterministically: the newest donation, then the smaller TypeGG user id", async () => {
+    const tag = `Case${++userCounter}`;
+    const [a, b, c] = [`tg_case_b_${userCounter}`, `tg_case_a_${userCounter}`, `tg_case_c_${userCounter}`];
+    const at = async (uid: string, name: string): Promise<string> => ((await (await commit(uid, await stage(uid), { username: name })).json()) as DonationWire).donationId;
+    const location = async (name: string): Promise<string> => (await SELF.fetch(`https://example.com/v1/typegg/donations/${name}/raw`, { redirect: "manual" })).headers.get("Location")!;
+    const da = await at(a, tag);
+    nowMs += 1000;
+    const db = await at(b, tag.toUpperCase());
+    expect(await location(tag.toLowerCase())).toContain(`/${db}/`); // the newest
+    expect(await location(tag)).toContain(`/${db}/`);
+    const dc = await at(c, tag.toLowerCase()); // same instant as b: the smaller user id (tg_case_a_ < tg_case_c_) wins
+    expect(await location(tag)).toContain(`/${db}/`);
+    expect([da, dc].every((d) => d !== db)).toBe(true);
+    nowMs -= 1000;
+  });
+
   it("[LDB-TG12] without a typegg bucket (Workers) the writes and the redirect answer 503 typegg_unavailable; the list still reads", async () => {
     const uid = newUser();
     await commit(uid, await stage(uid));
@@ -616,5 +879,39 @@ describe("the file redirect (TG12)", () => {
     expect(await up.json()).toMatchObject({ error: "typegg_unavailable" });
     expect((await SELF.fetch(`https://example.com/v1/typegg/donations/Name_${uid}/raw`, { redirect: "manual" })).status).toBe(503);
     expect((await list()).res.status).toBe(200);
+  });
+});
+
+// Last in the file: a real restore replaces the database's dumped tables (with the rows just dumped, so nothing is lost).
+describe("the dump restores (TG10)", () => {
+  it("[LDB-TG10] restoring a dump brings the donations back exactly, empties uploads and pending deletes, and a restore-then-dump round-trips; a pre-0042 dump restores the table empty", async () => {
+    const uid = newUser();
+    await commit(uid, await stage(uid, { clean: true }), { cleanEngine: "e" });
+    await stage(uid); // a pending upload
+    await testStore.insert("typegg_trash", { key: `donations/${uid}/${ulid()}/raw.ndjson.gz`, created_at: clock() });
+    const dump1 = (await buildDumpChecked(bindings, clock, store)).dump;
+    expect(dump1.typegg_donations.some((r) => r.typegg_user_id === uid)).toBe(true);
+    expect(JSON.stringify(dump1)).not.toContain("typegg_trash");
+    const etagBefore = (await list()).res.headers.get("ETag");
+
+    // a dump written before migrations/0042 has no typegg_donations at all
+    const pre: Partial<Dump> = { ...dump1 };
+    delete pre.typegg_donations;
+    await store.dump.restore(pre as Dump);
+    expect(await testStore.rows("typegg_donations")).toEqual([]);
+    expect((await list()).donations).toEqual([]);
+
+    await store.dump.restore(dump1);
+    expect(await testStore.rows("typegg_uploads")).toEqual([]);
+    expect(await testStore.rows("typegg_trash")).toEqual([]);
+    const back = await testStore.rows<Record<string, unknown>>("typegg_donations");
+    expect(back.map((r) => r.typegg_user_id).sort()).toEqual(dump1.typegg_donations.map((r) => r.typegg_user_id).sort());
+    expect((await list()).res.headers.get("ETag")).not.toBe(etagBefore); // typegg_head moved with the re-inserts
+
+    const dump2 = (await buildDumpChecked(bindings, clock, store)).dump;
+    expect(dump2.typegg_donations).toEqual(dump1.typegg_donations);
+    // the restored rows serve their files again (same bucket)
+    const res = await SELF.fetch(`https://example.com/v1/typegg/donations/Name_${uid}/clean`, { redirect: "manual" });
+    expect(res.status).toBe(302);
   });
 });

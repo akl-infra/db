@@ -19,11 +19,35 @@ export const TYPEGG_PREFIX = "typegg/";
 const ULID = "[0-9A-HJKMNP-TV-Z]{26}";
 /** A TypeGG user id as it may appear in a key (and on the wire): letters, digits, `_` and `-`, 1..64. */
 export const TYPEGG_USER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const KEY_RE = new RegExp(`^(staging/${ULID}|donations/[A-Za-z0-9_-]{1,64}/${ULID})/(raw|clean)\\.ndjson\\.gz$`);
+const STAGING_RE = new RegExp(`^staging/${ULID}/(raw|clean)\\.ndjson\\.gz$`);
+const DONATION_RE = new RegExp(`^donations/([A-Za-z0-9_-]{1,64})/(${ULID})/(raw|clean)\\.ndjson\\.gz$`);
 
-/** Throws unless `key` is one of the two key shapes above (relative to `typegg/`). Every implementation calls it first. */
-export function assertTypeggKey(op: string, key: string): void {
-  if (!KEY_RE.test(key)) throw new Error(`typegg object ${op} refused ${JSON.stringify(key)}: not a typegg/staging/ or typegg/donations/ file key`);
+/** Which key shapes an operation may name: `staging` (presigned PUT, HEAD), `donations` (presigned GET, list), or both (delete). */
+export type TypeggArea = "staging" | "donations" | "any";
+
+/**
+ * [LDB-TG13] Throws unless `key` is one of the two key shapes above (relative to `typegg/`) AND of the area `op` may touch:
+ * a PUT is only ever presigned into staging/, a GET only out of donations/, a HEAD only reads staging/, a copy goes from
+ * staging/ to donations/. Every implementation calls it first.
+ */
+export function assertTypeggKey(op: string, key: string, area: TypeggArea = "any"): void {
+  const ok = area === "staging" ? STAGING_RE.test(key) : area === "donations" ? DONATION_RE.test(key) : STAGING_RE.test(key) || DONATION_RE.test(key);
+  if (!ok) throw new Error(`typegg object ${op} refused ${JSON.stringify(key)}: not a ${area === "any" ? "typegg/staging/ or typegg/donations/" : `typegg/${area}/`} file key`);
+}
+
+/** A donation file key's parts, or null when `key` is not one (`donations/<user>/<donationId>/<kind>.ndjson.gz`). */
+export function parseDonationKey(key: string): { typeggUserId: string; donationId: string; kind: TypeggFileKind } | null {
+  const m = DONATION_RE.exec(key);
+  return m === null ? null : { typeggUserId: m[1]!, donationId: m[2]!, kind: m[3] as TypeggFileKind };
+}
+
+/** The prefix `list` walks (relative to `typegg/`): the committed donations, the only area whose objects never expire by lifecycle. */
+export const DONATIONS_PREFIX = "donations/";
+
+/** One listed object: its key relative to `typegg/` and S3's LastModified (ISO). */
+export interface TypeggListed {
+  key: string;
+  lastModified: string;
 }
 
 export const stagingKey = (uploadId: string, kind: TypeggFileKind): string => `staging/${uploadId}/${kind}.ndjson.gz`;
@@ -52,6 +76,11 @@ export interface TypeggObjects {
   copy(from: string, to: string): Promise<void>;
   /** Delete one object; a missing one is not an error. */
   delete(key: string): Promise<void>;
+  /**
+   * [LDB-TG14] Every object under `typegg/donations/` (S3 ListObjectsV2, paged), keys relative to `typegg/`, at most
+   * `max` of them; `truncated` when there were more. Keys of any shape are listed (the caller skips what it cannot name).
+   */
+  listDonations(max: number): Promise<{ objects: TypeggListed[]; truncated: boolean }>;
 }
 
 export const TYPEGG_CONTENT_TYPE = "application/gzip";
@@ -83,13 +112,15 @@ interface MemoryGrant {
  */
 export class MemoryTypeggObjects implements TypeggObjects {
   readonly objects = new Map<string, MemoryObject>();
+  /** Each object's LastModified (ms), set on every write. */
+  readonly modified = new Map<string, number>();
   readonly grants: MemoryGrant[] = [];
-  readonly calls = { presignPut: 0, presignGet: 0, head: 0, copy: 0, delete: 0 };
+  readonly calls = { presignPut: 0, presignGet: 0, head: 0, copy: 0, delete: 0, list: 0 };
   /** Operations whose next call throws (an S3 outage); each entry is consumed by one failure. */
-  readonly failNext: Array<"head" | "copy" | "delete"> = [];
+  readonly failNext: Array<"head" | "copy" | "delete" | "list"> = [];
   constructor(private readonly nowMs: () => number = () => Date.now()) {}
 
-  private fail(op: "head" | "copy" | "delete", key: string): void {
+  private fail(op: "head" | "copy" | "delete" | "list", key: string): void {
     const i = this.failNext.indexOf(op);
     if (i >= 0) {
       this.failNext.splice(i, 1);
@@ -98,7 +129,7 @@ export class MemoryTypeggObjects implements TypeggObjects {
   }
 
   async presignPut(key: string, file: { bytes: number; sha256: string }, expiresSeconds: number): Promise<PresignedPut> {
-    assertTypeggKey("presignPut", key);
+    assertTypeggKey("presignPut", key, "staging");
     this.calls.presignPut++;
     this.grants.push({ key, bytes: file.bytes, sha256: file.sha256, expiresAtMs: this.nowMs() + expiresSeconds * 1000 });
     return {
@@ -118,22 +149,24 @@ export class MemoryTypeggObjects implements TypeggObjects {
     if (bytes.byteLength !== grant.bytes) return { ok: false, reason: "IncompleteBody" };
     if (sha256 !== grant.sha256) return { ok: false, reason: "BadDigest" };
     this.objects.set(grant.key, { bytes: Uint8Array.from(bytes), sha256 });
+    this.modified.set(grant.key, this.nowMs());
     return { ok: true };
   }
 
   /** Write an object directly, bypassing every check (a test staging what S3 would never have accepted). */
   plant(key: string, bytes: Uint8Array): void {
     this.objects.set(key, { bytes: Uint8Array.from(bytes), sha256: createHash("sha256").update(bytes).digest("hex") });
+    this.modified.set(key, this.nowMs());
   }
 
   async presignGet(key: string, expiresSeconds: number, filename: string): Promise<string> {
-    assertTypeggKey("presignGet", key);
+    assertTypeggKey("presignGet", key, "donations");
     this.calls.presignGet++;
     return `memory://${TYPEGG_PREFIX}${key}?get=1&expires=${expiresSeconds}&filename=${encodeURIComponent(filename)}`;
   }
 
   async head(key: string): Promise<TypeggHead | null> {
-    assertTypeggKey("head", key);
+    assertTypeggKey("head", key, "staging");
     this.calls.head++;
     this.fail("head", key);
     const o = this.objects.get(key);
@@ -141,13 +174,14 @@ export class MemoryTypeggObjects implements TypeggObjects {
   }
 
   async copy(from: string, to: string): Promise<void> {
-    assertTypeggKey("copy", from);
-    assertTypeggKey("copy", to);
+    assertTypeggKey("copy", from, "staging");
+    assertTypeggKey("copy", to, "donations");
     this.calls.copy++;
     this.fail("copy", from);
     const o = this.objects.get(from);
     if (o === undefined) throw new Error(`MemoryTypeggObjects: copy from missing ${from}`);
     this.objects.set(to, { bytes: Uint8Array.from(o.bytes), sha256: o.sha256 });
+    this.modified.set(to, this.nowMs());
   }
 
   async delete(key: string): Promise<void> {
@@ -155,6 +189,14 @@ export class MemoryTypeggObjects implements TypeggObjects {
     this.calls.delete++;
     this.fail("delete", key);
     this.objects.delete(key);
+    this.modified.delete(key);
+  }
+
+  async listDonations(max: number): Promise<{ objects: TypeggListed[]; truncated: boolean }> {
+    this.calls.list++;
+    this.fail("list", DONATIONS_PREFIX);
+    const all = this.keys(DONATIONS_PREFIX).map((key) => ({ key, lastModified: new Date(this.modified.get(key) ?? 0).toISOString() }));
+    return { objects: all.slice(0, max), truncated: all.length > max };
   }
 
   keys(prefix = ""): string[] {
