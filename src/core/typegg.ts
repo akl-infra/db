@@ -241,15 +241,13 @@ export async function commitDonation(deps: TypeggDeps, actor: Actor, body: Typeg
 
   const previous = await store.typegg.current(typeggUserId);
   const donationId = deps.ulid();
-  const copied: string[] = [];
-  try {
-    for (const f of declared) {
-      const to = donationKey(typeggUserId, donationId, f.kind);
-      await objects.copy(stagingKey(upload.id, f.kind), to);
-      copied.push(to);
-    }
-  } catch (e) {
-    console.error(`typegg commit: copy failed for upload ${upload.id}: ${e instanceof Error ? e.message : String(e)}`);
+  // The files copy side by side (a server-side copy of a large file takes seconds, and the request has ~35 s in all).
+  const targets = declared.map((f) => donationKey(typeggUserId, donationId, f.kind));
+  const copies = await Promise.allSettled(declared.map((f, i) => objects.copy(stagingKey(upload.id, f.kind), targets[i]!)));
+  const copied = targets.filter((_, i) => copies[i]!.status === "fulfilled");
+  const failed = copies.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (failed !== undefined) {
+    console.error(`typegg commit: copy failed for upload ${upload.id}: ${failed.reason instanceof Error ? failed.reason.message : String(failed.reason)}`);
     await deleteQuietly(objects, copied);
     throw typeggUnavailable();
   }

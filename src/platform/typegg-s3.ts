@@ -10,8 +10,10 @@ export interface TypeggS3Options {
   region: string;
   /** Called per request, so rotated (session) credentials are picked up. */
   credentials: () => { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
-  /** Per-request timeout for head/copy/delete. Default 10000 ms (a server-side copy of a large file). */
+  /** Per-request timeout for head and delete. Default 10000 ms. */
   timeoutMs?: number;
+  /** Per-request timeout for CopyObject (a server-side copy of up to 512 MiB). Default 25000 ms, inside the api's 35 s. */
+  copyTimeoutMs?: number;
   /** Test hook: sends a signed request. Default: the global fetch. */
   fetch?: (request: Request) => Promise<Response>;
   /** Test hook: the signing instant (ISO). Default: now. */
@@ -29,6 +31,7 @@ export function safeFilename(name: string): string {
 
 export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
   const timeoutMs = o.timeoutMs ?? 10_000;
+  const copyTimeoutMs = o.copyTimeoutMs ?? 25_000;
   const send = o.fetch ?? ((r: Request) => fetch(r));
   const url = (key: string): string => `https://${o.bucket}.s3.${o.region}.amazonaws.com/${encodeKey(`${TYPEGG_PREFIX}${key}`)}`;
   const datetime = (): string | undefined => (o.now === undefined ? undefined : o.now().replace(/[:-]|\.\d{3}/g, ""));
@@ -54,10 +57,10 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
     return (await signer.sign()).url.toString();
   }
 
-  async function call(op: string, key: string, init: RequestInit): Promise<Response> {
+  async function call(op: string, key: string, init: RequestInit, ms: number = timeoutMs): Promise<Response> {
     const client = new AwsClient({ ...o.credentials(), service: "s3", region: o.region, retries: 0 });
     // bounded: one attempt per call, the caller decides (a failed commit leaves the old donation intact)
-    const res = await send(await client.sign(url(key), { ...init, signal: AbortSignal.timeout(timeoutMs) }));
+    const res = await send(await client.sign(url(key), { ...init, signal: AbortSignal.timeout(ms) }));
     if (res.ok || res.status === 404) return res;
     const text = await res.text();
     throw new Error(`S3 ${op} ${TYPEGG_PREFIX}${key}: ${res.status} ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200)}`);
@@ -90,7 +93,7 @@ export function createTypeggS3(o: TypeggS3Options): TypeggObjects {
       const res = await call("CopyObject", to, {
         method: "PUT",
         headers: { "x-amz-copy-source": `/${o.bucket}/${encodeKey(`${TYPEGG_PREFIX}${from}`)}`, "x-amz-checksum-algorithm": "SHA256" },
-      });
+      }, copyTimeoutMs);
       const text = await res.text();
       // CopyObject can answer 200 with an <Error> body (a failure after the headers were sent), and 404 when the source is gone.
       if (res.status === 404 || /<Error>/.test(text)) throw new Error(`S3 CopyObject ${TYPEGG_PREFIX}${from} -> ${TYPEGG_PREFIX}${to}: ${res.status} ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200)}`);
