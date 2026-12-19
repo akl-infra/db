@@ -175,6 +175,21 @@ describe("[LDB-A5] POST /v1/admin/clients", () => {
     expect(body.param).toBe("/caps");
   });
 
+  it("[LDB-TG1] a service client registers with service caps ONLY: typegg:donate alone is 201, beside a scope or any other cap it is 400 /caps", async () => {
+    const { pubkeyB64url } = await generateKeyPair();
+    const ok = await registerClient(pubkeyB64url, testUserId(), "typegg:donate");
+    expect(ok.status, await ok.clone().text()).toBe(201);
+    expect((await ok.json<{ caps: string }>()).caps).toBe("typegg:donate");
+    for (const caps of ["act-as-owner-only,typegg:donate", "act-as-user,typegg:donate", "typegg:donate,feed:wait", "typegg:donate,read-only", "typegg:donate,typegg:donate"]) {
+      const { pubkeyB64url: pk } = await generateKeyPair();
+      const res = await registerClient(pk, testUserId(), caps);
+      expect(res.status, caps).toBe(400);
+      const body = await res.json<{ param: string; message: string }>();
+      expect(body.param, caps).toBe("/caps");
+      expect(body.message, caps).toContain("service");
+    }
+  });
+
   it("caps naming an unknown extra capability -> 400 bad_request /caps", async () => {
     const { pubkeyB64url } = await generateKeyPair();
     const res = await registerClient(pubkeyB64url, testUserId(), "act-as-user,not-a-real-cap");

@@ -28,9 +28,12 @@ let objects: MemoryTypeggObjects;
 
 const CAP_CLIENT = "typegg-portal-1";
 const NOCAP_CLIENT = "typegg-nocap-1";
+/** A hand-written row registration refuses (a scope cap beside the service cap): neither lane takes it. */
+const MIXED_CLIENT = "typegg-mixed-1";
 const OWNER = "184412255822020608";
 let capKey: CryptoKey;
 let nocapKey: CryptoKey;
+let mixedKey: CryptoKey;
 
 const enc = new TextEncoder();
 const hex = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
@@ -141,8 +144,12 @@ beforeAll(async () => {
   const nocap = await generateKeyPair();
   capKey = cap.privateKey;
   nocapKey = nocap.privateKey;
-  await seedClient(clock, { id: CAP_CLIENT, pubkeyB64url: cap.pubkeyB64url, ownerUserId: OWNER, caps: "act-as-owner-only,typegg:donate" });
+  const mixed = await generateKeyPair();
+  mixedKey = mixed.privateKey;
+  // The portal as it is registered: a service-only client (LDB-TG1), no scope cap.
+  await seedClient(clock, { id: CAP_CLIENT, pubkeyB64url: cap.pubkeyB64url, ownerUserId: OWNER, caps: "typegg:donate" });
   await seedClient(clock, { id: NOCAP_CLIENT, pubkeyB64url: nocap.pubkeyB64url, ownerUserId: OWNER, caps: "act-as-owner-only" });
+  await seedClient(clock, { id: MIXED_CLIENT, pubkeyB64url: mixed.pubkeyB64url, ownerUserId: OWNER, caps: "act-as-owner-only,typegg:donate" });
   layout = await createLayout();
 });
 
@@ -172,7 +179,7 @@ describe("the service lane and its cap (TG1, TG2)", () => {
     expect((await send("DELETE", `/v1/typegg/donations/${uid}`)).status).toBe(204);
   });
 
-  it("[LDB-TG1] an unsigned request, a Discord user, a client without the cap and the cap's client acting as a user are refused on all three write routes", async () => {
+  it("[LDB-TG1] an unsigned request, a Discord user, a scope-cap client (either lane), the portal acting as a user and a scope+service row are refused on all three write routes", async () => {
     const fake = actorFixture();
     const bearer = register(fake, "tok-typegg-1", OWNER); // the bootstrap admin, even
     const uid = newUser();
@@ -192,9 +199,21 @@ describe("the service lane and its cap (TG1, TG2)", () => {
       const nocap = await send(method, path, b, { client: NOCAP_CLIENT, key: nocapKey });
       expect(nocap.status, `${method} ${path} no cap`).toBe(403);
       expect(((await nocap.json()) as { error: string }).error).toBe("missing_cap");
+      // a scope-cap client acting as its owner reaches the route and is refused there
+      const nocapActing = await send(method, path, b, { client: NOCAP_CLIENT, key: nocapKey, actor: OWNER });
+      expect(nocapActing.status, `${method} ${path} no cap, acting`).toBe(403);
+      expect(((await nocapActing.json()) as { error: string }).error).toBe("missing_cap");
+      // the portal acting as a user is refused by the acting lane itself (it acts for no one)
       const acting = await send(method, path, b, { actor: OWNER });
       expect(acting.status, `${method} ${path} acting`).toBe(403);
-      expect(((await acting.json()) as { error: string }).error).toBe("missing_cap");
+      expect(((await acting.json()) as { error: string }).error).toBe("actor_not_allowed");
+      // a row with a scope cap beside the service cap is refused on both lanes
+      const mixed = await send(method, path, b, { client: MIXED_CLIENT, key: mixedKey });
+      expect(mixed.status, `${method} ${path} mixed`).toBe(403);
+      expect(((await mixed.json()) as { error: string }).error).toBe("missing_cap");
+      const mixedActing = await send(method, path, b, { client: MIXED_CLIENT, key: mixedKey, actor: OWNER });
+      expect(mixedActing.status, `${method} ${path} mixed, acting`).toBe(403);
+      expect(((await mixedActing.json()) as { error: string }).error).toBe("actor_not_allowed");
     }
     // None of it touched anything: the staged upload is still committable and nobody has a donation.
     expect((await list()).donations.some((d) => d.typeggUserId === uid)).toBe(false);
@@ -214,7 +233,7 @@ describe("the service lane and its cap (TG1, TG2)", () => {
     expect(replay.status).toBe(401);
   });
 
-  it("[LDB-TG2] no other route gains the exemption: the portal's service-lane signature is refused on every other write route", async () => {
+  it("[LDB-TG2] no other route gains the exemption: the portal's key is refused on every other write route on the service lane, and on every route on the acting lane", async () => {
     const writes = app.routes.filter((r: { method: string }) => !["GET", "HEAD", "OPTIONS", "ALL"].includes(r.method));
     const typegg = new Set(SERVICE_ROUTES.map((r) => `${r.method} ${r.template}`));
     let checked = 0;
@@ -227,6 +246,18 @@ describe("the service lane and its cap (TG1, TG2)", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(20);
+    // and the same key on the acting lane (X-Akl-Actor = its owner) acts for no one, on any route, GETs included
+    let acted = 0;
+    for (const r of [...(writes as { method: string; path: string }[]), { method: "GET", path: "/v1/me" }]) {
+      if (typegg.has(`${r.method} ${r.path}`)) continue;
+      const path = r.path.replace(/:[A-Za-z_]+(\{[^}]*\})?/g, "x1").replace(/\*$/, "");
+      if (!path.startsWith("/v1/")) continue;
+      const res = await send(r.method, path, r.method === "GET" ? undefined : {}, { actor: OWNER });
+      expect(res.status, `${r.method} ${r.path} acting`).toBe(403);
+      expect(((await res.json()) as { error: string }).error, `${r.method} ${r.path} acting`).toBe("actor_not_allowed");
+      acted++;
+    }
+    expect(acted).toBeGreaterThan(20);
     // and the exemption table is exactly the three routes
     expect(SERVICE_ROUTES.map((r) => `${r.method} ${r.template}`).sort()).toEqual(["DELETE /v1/typegg/donations/:typeggUserId", "POST /v1/typegg/donations", "POST /v1/typegg/uploads"]);
     expect(serviceCapFor("POST", "/v1/typegg/uploads")).toBe("typegg:donate");

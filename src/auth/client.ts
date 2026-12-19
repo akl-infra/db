@@ -45,6 +45,12 @@ export type ExtraCap = "feed:wait" | "read-only" | ServiceCap;
 export type ServiceCap = "typegg:donate";
 export const SCOPE_CAPS: readonly ScopeCap[] = ["act-as-user", "act-as-owner-only"];
 export const EXTRA_CAPS: readonly ExtraCap[] = ["feed:wait", "read-only", "typegg:donate"];
+// [LDB-TG1] A SERVICE client holds service caps and nothing else -- no scope
+// cap, no other extra cap (`core/clients.ts`'s `validateCaps`). It may sign
+// only on the service lane; the acting lane refuses any client holding one
+// (`verifyClientRequest`'s step 4c), so a leaked portal key can never act as
+// a Discord user, its owner included.
+export const SERVICE_CAPS: readonly ServiceCap[] = ["typegg:donate"];
 
 export function parseCaps(raw: string): string[] {
   return raw
@@ -54,10 +60,9 @@ export function parseCaps(raw: string): string[] {
 }
 
 // The one scope cap a `caps` string carries, or undefined if none of its
-// tokens is a registered scope cap (a malformed/legacy row -- callers
-// treat this the same as "no act-as-owner-only", i.e. permissive, since a
-// row that passed `registerClient`'s own validation always has exactly
-// one).
+// tokens is a registered scope cap (a service client's row, or a malformed
+// one). The acting lane REFUSES a client with none (`verifyClientRequest`'s
+// step 4c, fail-closed): undefined is never read as "act-as-user".
 export function scopeCapOf(caps: string): ScopeCap | undefined {
   const tokens = parseCaps(caps);
   return (SCOPE_CAPS as string[]).find((c) => tokens.includes(c)) as ScopeCap | undefined;
@@ -65,6 +70,11 @@ export function scopeCapOf(caps: string): ScopeCap | undefined {
 
 export function hasCap(caps: string, cap: ExtraCap): boolean {
   return parseCaps(caps).includes(cap);
+}
+
+/** [LDB-TG1] Whether a `caps` string carries any service cap (`SERVICE_CAPS`). */
+export function holdsServiceCap(caps: string): boolean {
+  return parseCaps(caps).some((t) => (SERVICE_CAPS as readonly string[]).includes(t));
 }
 
 // Injectable so a unit test can force a verifier failure without a real
@@ -219,6 +229,16 @@ export async function verifyClientRequest(
     throw clientReadOnly(request.method);
   }
 
+  // Step 4c [LDB-TG1] (fail-closed): only a client with exactly a scope cap
+  // may act for a Discord user. A client holding a service cap (the TypeGG
+  // portal) acts for no one, whatever else its row says, and a row with no
+  // scope cap at all is refused rather than read as `act-as-user`. Same
+  // placement as 4b: after the signature, before the nonce, so a refused
+  // request writes nothing.
+  if (holdsServiceCap(client.caps) || scopeCapOf(client.caps) === undefined) {
+    throw actorNotAllowed(actorRaw, client.owner_user_id);
+  }
+
   // Step 5: the nonce -- one INSERT, its PK IS the replay check, run only
   // AFTER the signature verifies (a forged request must never burn a real
   // nonce).
@@ -286,7 +306,9 @@ export async function verifyServiceClientRequest(
 ): Promise<Actor> {
   const store = toStore(dbArg);
   const { client, nonceRaw } = await authenticateClient(store, now, request, bodyBytes, deps, "service");
-  if (!hasCap(client.caps, cap)) throw missingCap(cap);
+  // A service client holds service caps only: a row that also carries a scope cap (registration refuses one; a
+  // hand-written row could) is not one, so it is refused here as on any route it lacks the cap for.
+  if (!hasCap(client.caps, cap) || scopeCapOf(client.caps) !== undefined) throw missingCap(cap);
   if (hasCap(client.caps, "read-only") && request.method !== "GET" && request.method !== "HEAD") throw clientReadOnly(request.method);
   if (!(await store.auth.insertNonce(client.id, nonceRaw, now()))) throw replay();
   deps.onVerified?.(client.id);

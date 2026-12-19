@@ -229,7 +229,11 @@ script). Every registered client may long-poll `GET /v1/changes?wait=`
 (`act-as-user,read-only`) for a client that must never write: it may send
 only `GET` and `HEAD`, anything else is refused `403 client_read_only`
 before the nonce is spent, and it never creates an `authors` row (an
-unknown actor's name reads as its id). Caps never change in place: revoke
+unknown actor's name reads as its id). A SERVICE client (API 1.45, the
+TypeGG portal) is the one exception to the scope cap: its caps are exactly
+`typegg:donate`, nothing beside it, it signs only with no `X-Akl-Actor`, and
+the acting lane refuses it (`403 actor_not_allowed`), as it refuses any client
+with no scope cap. Caps never change in place: revoke
 and re-register. The admin runs:
 
 ```bash
@@ -1183,7 +1187,7 @@ One row per public route, method and path exactly as the router defines
 them (`src/index.ts` + `src/routes/*.ts`; a `:param` segment is a
 path parameter, not literal text). `auth`: `none` (no header needed),
 `user` (Discord bearer or client lane, §1), `client` (client lane only),
-`service (typegg:donate)` (a registered client holding that cap, signing with
+`service (typegg:donate)` (a registered service client whose caps are exactly that cap, signing with
 no `X-Akl-Actor` header and an empty actor line — API 1.45's TypeGG donation
 writes, docs/decisions/34-typegg-donations.md), `admin` (either lane, but the
 resolved actor must be an admin). This table is machine-checked against the
