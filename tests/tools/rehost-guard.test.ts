@@ -23,7 +23,7 @@ const checkSeqLoss = rehost.checkSeqLoss as (
   acceptLoss: boolean,
 ) => string | null;
 const metaUrlFor = rehost.metaUrlFor as (dbBaseUrl: string | undefined) => string;
-const checkTypeggWithdrawals = rehost.checkTypeggWithdrawals as (dump: Record<string, unknown>, acceptMissing: boolean) => string | null;
+const checkTypeggRetired = rehost.checkTypeggRetired as (dump: Record<string, unknown>, acceptMissing: boolean) => string | null;
 
 describe("[LDB-G16] isProductionTarget: every --remote run", () => {
   it("[LDB-G16] true for --remote, false for --local", () => {
@@ -77,20 +77,21 @@ describe("[LDB-G16] metaUrlFor: DB_BASE_URL overrides the production default", (
   });
 });
 
-describe("[LDB-TG17] checkTypeggWithdrawals: a source that cannot say who withdrew is refused", () => {
+describe("[LDB-TG17] checkTypeggRetired: a source that cannot say which donations are retired is refused", () => {
   const donation = { typegg_user_id: "u1", donation_id: "01JZZZZZZZZZZZZZZZZZZZZZZZ" };
-  it("[LDB-TG17] a dump with TypeGG donations and no typegg_withdrawals is refused on every target, unless --accept-missing-withdrawals", () => {
-    const refusal = checkTypeggWithdrawals({ typegg_donations: [donation] }, false);
+  it("[LDB-TG17] a dump with TypeGG donations and no typegg_retired is refused on every target, unless --accept-missing-retired", () => {
+    const refusal = checkTypeggRetired({ typegg_donations: [donation] }, false);
     expect(refusal).toMatch(/refusing/);
-    expect(refusal).toMatch(/--accept-missing-withdrawals/);
-    expect(checkTypeggWithdrawals({ typegg_donations: [donation] }, true)).toBeNull();
-    expect(parseArgs(["--dump", "x", "--accept-missing-withdrawals"])).toMatchObject({ acceptMissingWithdrawals: true });
-    expect(parseArgs(["--dump", "x"])).toMatchObject({ acceptMissingWithdrawals: false });
+    expect(refusal).toMatch(/--accept-missing-retired/);
+    expect(checkTypeggRetired({ typegg_donations: [donation] }, true)).toBeNull();
+    expect(parseArgs(["--dump", "x", "--accept-missing-retired"])).toMatchObject({ acceptMissingRetired: true });
+    expect(parseArgs(["--dump", "x"])).toMatchObject({ acceptMissingRetired: false });
   });
-  it("[LDB-TG17] a dump that carries typegg_withdrawals (even none), or no donation at all (before migrations/0042), passes", () => {
-    expect(checkTypeggWithdrawals({ typegg_donations: [donation], typegg_withdrawals: [] }, false)).toBeNull();
-    expect(checkTypeggWithdrawals({ typegg_donations: [donation], typegg_withdrawals: [{ typegg_user_id: "u2", donation_id: "01J0000000000000000000000Z" }] }, false)).toBeNull();
-    expect(checkTypeggWithdrawals({ typegg_donations: [] }, false)).toBeNull();
-    expect(checkTypeggWithdrawals({}, false)).toBeNull();
+  it("[LDB-TG17] a dump that carries typegg_retired (even none), the unreleased 0044 code's typegg_withdrawals (read as retired ids), or no donation at all (before migrations/0042), passes", () => {
+    expect(checkTypeggRetired({ typegg_donations: [donation], typegg_retired: [] }, false)).toBeNull();
+    expect(checkTypeggRetired({ typegg_donations: [donation], typegg_retired: [{ donation_id: "01J0000000000000000000000Z" }] }, false)).toBeNull();
+    expect(checkTypeggRetired({ typegg_donations: [donation], typegg_withdrawals: [] }, false)).toBeNull();
+    expect(checkTypeggRetired({ typegg_donations: [] }, false)).toBeNull();
+    expect(checkTypeggRetired({}, false)).toBeNull();
   });
 });
