@@ -65,8 +65,13 @@ the same one, so the cross-project assume is not blocked. The managed SCPs name 
 
 The data buckets carry a read-only CORS rule (GET/HEAD from `*`) so the TypeGG analysis tab can read presigned GETs. `akldb-deploy`
 needs `s3:GetBucketCORS`/`s3:PutBucketCORS` to apply it. **Admin, once, before the deploy that first carries the rule**: re-run the
-bootstrap command above with a profile that has IAM rights. Check first with
-`aws iam get-role-policy --role-name akldb-deploy --policy-name akldb-deploy --query 'PolicyDocument.Statement[?Sid==`DataBuckets`].Action'`.
+bootstrap command above with a profile that has IAM rights. Check first (two lines mention `BucketCORS` when it is in place):
+
+```bash
+aws iam get-role-policy --role-name akldb-deploy --policy-name akldb-deploy \
+  --query 'PolicyDocument.Statement[?Sid==`"DataBuckets"`].Action' --output json | grep -c BucketCORS
+```
+
 Without it the stack update fails on the bucket and rolls back.
 
 ## Notes
