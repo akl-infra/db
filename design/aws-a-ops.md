@@ -61,6 +61,14 @@ and logs through one read-only role, `akldb-prod-telemetry-read`, prod only. Not
 The managed RCPs (`DenyAnyoneOutsideMyOrgAndAWS` on `sts:*` and `logs:*`) only refuse principals outside the organization; both projects are in
 the same one, so the cross-project assume is not blocked. The managed SCPs name no `sts` deny.
 
+## Data-bucket CORS (LDB-TG18)
+
+The data buckets carry a read-only CORS rule (GET/HEAD from `*`) so the TypeGG analysis tab can read presigned GETs. `akldb-deploy`
+needs `s3:GetBucketCORS`/`s3:PutBucketCORS` to apply it. **Admin, once, before the deploy that first carries the rule**: re-run the
+bootstrap command above with a profile that has IAM rights. Check first with
+`aws iam get-role-policy --role-name akldb-deploy --policy-name akldb-deploy --query 'PolicyDocument.Statement[?Sid==`DataBuckets`].Action'`.
+Without it the stack update fails on the bucket and rolls back.
+
 ## Notes
 
 - **Concurrency.** The account limit is 10 and a raise to 1000 is requested (pending). Keep-warm K=4 takes 4 of the 10, and real

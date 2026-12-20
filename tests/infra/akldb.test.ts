@@ -210,6 +210,27 @@ describe("template lint and guard (AX1)", () => {
     expect(Object.values(art.Properties.PublicAccessBlockConfiguration)).toEqual([true, true, true, true]);
   });
 
+  it("[LDB-AX1] the deploy role may set every property the stack gives its data buckets", () => {
+    // A bucket property the role cannot Put makes the CI deploy fail and roll back (LDB-TG18's CorsConfiguration did).
+    const put: Record<string, string> = {
+      BucketName: "s3:CreateBucket", VersioningConfiguration: "s3:PutBucketVersioning", PublicAccessBlockConfiguration: "s3:PutBucketPublicAccessBlock",
+      BucketEncryption: "s3:PutEncryptionConfiguration", LifecycleConfiguration: "s3:PutLifecycleConfiguration", OwnershipControls: "s3:PutBucketOwnershipControls",
+      Tags: "s3:PutBucketTagging", CorsConfiguration: "s3:PutBucketCORS",
+    };
+    const stmts = boot.Resources.DeployRole.Properties.Policies[0].PolicyDocument.Statement as Json[];
+    const data = list(stmts.find((s) => s.Sid === "DataBuckets")!.Action);
+    const buckets = Object.entries(t.Resources as Record<string, Json>).filter(([, r]) => r.Type === "AWS::S3::Bucket");
+    expect(buckets.length).toBeGreaterThan(0);
+    for (const [id, b] of buckets) {
+      for (const k of Object.keys(b.Properties ?? {})) {
+        expect(put[k], `${id}.${k}: no known Put action; add it here and to DataBuckets`).toBeDefined();
+        expect(data, `${id}.${k}`).toContain(put[k]);
+        const get = put[k]!.replace(":Put", ":Get");
+        if (get !== put[k]) expect(data, `${id}.${k}`).toContain(get);
+      }
+    }
+  });
+
   it("[LDB-AX1] the deploy role makes a role only with akldb-boundary as its boundary, and can neither remove it nor edit the policy", () => {
     const stmts = boot.Resources.DeployRole.Properties.Policies[0].PolicyDocument.Statement as Json[];
     const byAction = (a: string) => stmts.filter((s) => list(s.Action).includes(a));
