@@ -425,7 +425,10 @@ Both `keys` members are this layout's own chars (`charMap`, no uniqueness
 requirement, same as an alt's `ngram` characters) and must name two DISTINCT
 characters; no duplicate unordered `keys` pair across the whole array
 (`{a, b}` and `{b, a}` are the same pair). `output` is 1-2 code points; no
-duplicate `output` across the array. Output characters need not
+duplicate `output` across the array, except a shift label: `⇧` (U+21E7) and
+`⇪` (U+21EA) may be the output of several combos (API 1.46, LDB-B5043: a
+layout that types Shift with two combos, one per hand; a reader picks among
+them, which akldb does not say). Output characters need not
 themselves be layout keys -- nothing checks them against `keys` at all.
 `combos` is absent when empty.
 
@@ -495,7 +498,7 @@ error}`. Checks run in this order, each stopping at the first failure:
 | 7 | a both-hands duplicate is excepted or ruled for every chiral key that would enumerate it (§3) | `magic_needs_unique_key` | `/keys` |
 | 8 | magic semantics (single-code-point fields, rule shapes -- `after`/`emit` non-empty, no duplicate `after`, no magic/chiral key sharing a character, reserved `rules[].type` words) | `invalid_payload` or `reserved_rule_type` | `/magic/...` |
 | 8a | `alts[]` semantics (§5a) -- ngram is 1-3 items each one code point or `null`, `null` only mid-3-ngram (literals need not be on the layout, LDB-F71), `fingers` one entry per item with `null` exactly at the wildcard (no "must differ" rule), no duplicate ngram (a one-item ngram: no duplicate key/finger pair) | `invalid_payload` | `/alts/<i>/ngram`, `/alts/<i>/fingers` |
-| 8b | `combos[]` semantics (§5b) -- two distinct layout keys, no duplicate pair, output length, no duplicate output | `invalid_payload` | `/combos/...` |
+| 8b | `combos[]` semantics (§5b) -- two distinct layout keys, no duplicate pair, output length, no duplicate output but a shift label (`⇧`/`⇪`, API 1.46) | `invalid_payload` | `/combos/...` |
 | 8c | `shift` semantics (§5c) -- at least one `keys` or `pairs` entry; `keys[].key` and `pairs[].base`/`shifted` each one code point (`shifted` may be `null`), distinct `key`s, no two `pairs` with the same `base` | `invalid_payload` | `/shift`, `/shift/keys/<i>/key`, `/shift/pairs/<i>/base`, `/shift/pairs/<i>/shifted` |
 | 9 | the lowering has no collision (5.3) | `magic_collision` | the later side's `/magic/...` pointer |
 
