@@ -28,6 +28,19 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.46 — Two combos may share a shift output
+
+`spark/1` now accepts several `combos[]` entries with the same `output` when
+that output is a shift label, `⇧` (U+21E7) or `⇪` (U+21EA): a layout that
+types Shift with two combos, one per hand (for example `{"keys": ["r", "s"],
+"output": "⇧"}` and `{"keys": ["a", "i"], "output": "⇧"}`). They used to be
+refused with `invalid_payload` ("duplicate combos[].output"). Any other
+repeated output, and any repeated key pair, is still refused. Stored and
+served exactly as written; which of the combos a reader presses for a capital
+is the reader's choice. This extends the accepted payload language and is not
+compatible with every old validator. No shape or route changes; no feature
+query or `/v2` is involved. LDB-B5043, LDB-B5044.
+
 ## 1.45 — TypeGG race-history donations
 
 Five additive routes (docs/decisions/34-typegg-donations.md; `docs/adoption.md` §9 has the rows):

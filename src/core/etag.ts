@@ -277,7 +277,9 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   `GET /v1/typegg/donations` and `GET /v1/typegg/donations/:username/:kind` (302); the dump gains
 //   `typegg_donations` (metadata). New error codes missing_cap, upload_expired, upload_mismatch, unknown_layout_rev,
 //   invalid_alts, donation_conflict, typegg_unavailable; 429's `scope` gains "typegg_user". Additive (migrations/0042).
-export const WIRE_VERSION = 45;
+// 46 (2026-12-21, LDB-B5043): spark/1's `combos[].output` may repeat when it is a shift label (`⇧`/`⇪`: Shift typed by two
+//   combos, one per hand). Validation only: no shape, field or route change; every payload valid before stays valid and reads the same.
+export const WIRE_VERSION = 46;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));
