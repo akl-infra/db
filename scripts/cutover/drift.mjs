@@ -63,7 +63,7 @@ export function mergeSummaries(a, b) {
  * after) and pinned there. Everything else is untouched by a safe-method request.
  *   nonces       a signed GET inserts its nonce (the replay guard).
  *   auth_cache   a bearer GET inserts the token's answer; an expired row is upserted (expires_at).
- *   authors      a signed GET upserts the actor (new row, or last_seen_at refreshed); a bearer GET upserts the user (new row, or name / name_source from Discord).
+ *   authors      a signed GET upserts the actor (new row, or last_seen_at refreshed, or name / name_source from its X-Akl-Actor-Name); a bearer GET upserts the user (new row, or name / name_source from Discord).
  *   authors_head the trigger on authors moves its counters (count, modified_at, version).
  * `rows: "added"`: rows may appear (never disappear); `columns`: may change in rows present on both sides.
  */
@@ -116,10 +116,15 @@ export function compareDriftTable(table, left, right, { extras = "right" } = {})
 }
 
 /**
- * A logged commit unit (its statements' SQL) that only bookkeeps a read: the nonce, the author upsert, the bearer cache. The rollback treats such units after
+ * A logged commit unit (its statements' SQL) that only bookkeeps a read: the nonce, the author upsert or header rename, the bearer cache. The rollback treats such units after
  * the image as "no write reached AWS". Statement shapes are those of src/store/d1/auth.ts (tests/cutover/drift.test.ts reads them from the source).
  */
-const BOOKKEEPING = [/^INSERT INTO (nonces|auth_cache|authors) \(/i, /^UPDATE authors SET last_seen_at = \?/i];
+const BOOKKEEPING = [
+  /^INSERT INTO (nonces|auth_cache|authors) \(/i,
+  /^UPDATE authors SET last_seen_at = \?/i,
+  // [LDB-A20] a signed request's `X-Akl-Actor-Name` rename, a GET's included; an admin's rename (`name_source = 'admin'`) is a write, not this
+  /^UPDATE authors SET name = \?1, name_source = 'user',/i,
+];
 export const isBookkeepingSql = (sql) => BOOKKEEPING.some((re) => re.test(sql.trim()));
 export const isBookkeepingUnit = (sqls) => sqls.length > 0 && sqls.every(isBookkeepingSql);
 

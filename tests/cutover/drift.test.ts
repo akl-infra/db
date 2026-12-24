@@ -61,5 +61,9 @@ describe("the drift comparison (CV26)", () => {
     expect(isBookkeepingUnit(["INSERT INTO nonces (client_id, nonce, at) VALUES (?, ?, ?)", "INSERT INTO layouts (id) VALUES (?)"])).toBe(false);
     expect(isBookkeepingUnit(["DELETE FROM nonces WHERE at < ?"])).toBe(false); // the nightly prune is a job, not a read
     expect(isBookkeepingUnit([])).toBe(false);
+    // [LDB-A20] the header rename is a read's bookkeeping; the admin rename (src/store/d1/admin.ts, as written there) never is
+    const adminRename = /UPDATE authors SET name[^`"]*/.exec(fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", "src", "store", "d1", "admin.ts"), "utf8"))![0];
+    expect(adminRename).toContain("name_source = 'admin'");
+    expect(isBookkeepingSql(adminRename)).toBe(false);
   });
 });

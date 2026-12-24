@@ -43,6 +43,8 @@ const D1_ONLY = [
   "tests/api/dump-settle.test.ts",
   // [LDB-TG17] wraps the D1 binding the same way, to land a withdrawal between a dump's donations and retired-id reads.
   "tests/api/typegg.test.ts",
+  // [LDB-A21] [LDB-A22] wraps the D1 binding to count a request's statements and to land a rename between the author read and its update.
+  "tests/auth/actor-name.test.ts",
 ];
 
 function walk(dir: string): string[] {
