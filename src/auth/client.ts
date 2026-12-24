@@ -27,6 +27,8 @@ import { toStore, type StoreArg } from "../store/arg";
 
 const TIMESTAMP_RE = /^\d{1,12}$/;
 const ACTOR_RE = /^\d{17,20}$/;
+// [LDB-A20] The optional, unsigned `X-Akl-Actor-Name`: a Discord username.
+const ACTOR_NAME_RE = /^[a-z0-9_.]{2,32}$/;
 const SKEW_SECONDS = 300;
 // `authors.last_seen_at` is refreshed at most once per this window (step 7).
 const LAST_SEEN_GRANULARITY_MS = 60 * 60 * 1000;
@@ -270,9 +272,15 @@ export async function verifyClientRequest(
   // A `read-only` client only reads the name (decision 31): no placeholder
   // author, no `authors_head` move; an unknown actor falls back to its id,
   // exactly the placeholder an upsert would have stored.
+  // [LDB-A20] `X-Akl-Actor-Name` (unsigned, optional): the actor's current Discord username, used only here, after every
+  // check above passed, and only for a client whose scope cap is `act-as-user`. Anything not matching ACTOR_NAME_RE, or
+  // absent, is ignored -- never an error. It rides the author read this step already makes (no extra statement).
+  const actorNameHeader = request.headers.get("X-Akl-Actor-Name");
+  const actorName =
+    actorNameHeader !== null && ACTOR_NAME_RE.test(actorNameHeader) && scopeCapOf(client.caps) === "act-as-user" ? actorNameHeader : null;
   const name = hasCap(client.caps, "read-only")
     ? await store.auth.authorName(actorRaw)
-    : await store.auth.touchClientAuthor(actorRaw, at, staleBefore);
+    : await store.auth.touchClientAuthor(actorRaw, at, staleBefore, actorName);
   const roles = await roleOf(store, actorRaw);
 
   return {

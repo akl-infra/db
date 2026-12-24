@@ -212,8 +212,8 @@ export interface AuthStore {
   insertNonce(clientId: string, nonce: string, at: string): Promise<boolean>;
   /** single. D1: auth/client.ts pruneNonces. */
   pruneNonces(beforeIso: string): Promise<void>;
-  /** sequence. The client-lane author touch: read the author (auth-eventual), upsert `last_seen_at` only when stale (single, conditional), fall back to a read; returns the stored name or null. D1: auth/client.ts verifyClientRequest's author block. */
-  touchClientAuthor(userId: string, at: string, staleBefore: string): Promise<string | null>;
+  /** sequence. The client-lane author touch: read the author (auth-eventual), upsert `last_seen_at` only when stale (single, conditional), fall back to a read; returns the stored name or null. `actorName` (LDB-A20, a validated `X-Akl-Actor-Name`) is carried by the same read and, only when it differs from the stored name ignoring ASCII case and the row is not admin-named, by one conditional UPDATE (or the first insert) that also does the due `last_seen_at` refresh. D1: auth/client.ts verifyClientRequest's author block. */
+  touchClientAuthor(userId: string, at: string, staleBefore: string, actorName?: string | null): Promise<string | null>;
   /** auth-eventual, read. D1: auth/discord.ts resolveBearer. */
   authCache(tokenHash: string): Promise<AuthCacheRow | null>;
   /** single. Cache a Discord refusal until `expiresAt`. D1: auth/discord.ts (both failure upserts). */

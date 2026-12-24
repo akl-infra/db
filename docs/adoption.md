@@ -295,6 +295,8 @@ The server's checks, in order, each throwing before the route ever runs
 
 (every `401` above, and the `403 client_suspended`, also carries `WWW-Authenticate: Bearer`.)
 
+**Optional `X-Akl-Actor-Name`** (unsigned, takes no part in the signature): the actor's current Discord username, `^[a-z0-9_.]{2,32}$`. Read only after every check passed and only for an `act-as-user` client: a name that differs from the stored one (ASCII case ignored) on a row an admin has not named replaces it (`name_source` `user`, as a sign-in does) and a new author is created with it instead of the id. Absent, malformed, or sent by any other client: ignored, never an error. Costs no extra statement when the name is unchanged.
+
 After the checks, the actor's `authors` row is created on first sight (never by a `read-only` client). Its `last_seen_at` (visible only in the dump) is refreshed at most once an hour: requests inside the hour after the stored value write no `authors` row.
 
 **Interop is a frozen vector file**: `tests/vectors/client-signing.json`

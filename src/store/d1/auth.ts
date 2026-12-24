@@ -11,6 +11,11 @@ const CACHE_FAILURE_SQL = `INSERT INTO auth_cache (token_hash, user_id, name, ap
 // Mirrors the reservation status in core/idempotency.ts (PENDING_STATUS).
 const PENDING_STATUS = 0;
 
+// ASCII-only lowering (A-Z): the compare `X-Akl-Actor-Name` is held to (its charset is lowercase already).
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 export function d1AuthStore(db: D1Database): AuthStore {
   return {
     async client(id) {
@@ -32,21 +37,40 @@ export function d1AuthStore(db: D1Database): AuthStore {
     async pruneNonces(beforeIso) {
       await db.prepare("DELETE FROM nonces WHERE at < ?").bind(beforeIso).run();
     },
-    async touchClientAuthor(userId, at, staleBefore) {
+    async touchClientAuthor(userId, at, staleBefore, actorName) {
       const known = await db
-        .prepare("SELECT name, last_seen_at FROM authors WHERE user_id = ?")
+        .prepare("SELECT name, last_seen_at, name_source FROM authors WHERE user_id = ?")
         .bind(userId)
-        .first<{ name: string; last_seen_at: string | null }>();
+        .first<{ name: string; last_seen_at: string | null; name_source: string }>();
+      const due = !known || known.last_seen_at === null || known.last_seen_at < staleBefore;
+      // [LDB-A20] A validated actor name that really differs (ASCII case-insensitively) from the stored one, on a row
+      // nobody admin-named: ONE conditional UPDATE, the sign-in rename (`name_source = 'user'`), carrying the due
+      // `last_seen_at` refresh. `name IS ?` is the compare-and-set: an admin rename or a sign-in landing between the
+      // read above and this write makes it match nothing, and that write wins.
+      if (known && actorName && known.name_source !== "admin" && asciiLower(known.name) !== actorName) {
+        const renamed = await db
+          .prepare(
+            `UPDATE authors SET name = ?1, name_source = 'user',
+               last_seen_at = CASE WHEN last_seen_at IS NULL OR last_seen_at < ?2 THEN ?3 ELSE last_seen_at END
+             WHERE user_id = ?4 AND name_source <> 'admin' AND name IS ?5
+             RETURNING name`,
+          )
+          .bind(actorName, staleBefore, at, userId, known.name)
+          .first<{ name: string }>();
+        if (renamed) return renamed.name;
+        return (await db.prepare("SELECT name FROM authors WHERE user_id = ?").bind(userId).first<{ name: string }>())?.name ?? null;
+      }
       let name = known?.name;
-      if (!known || known.last_seen_at === null || known.last_seen_at < staleBefore) {
+      if (due) {
+        // A new author takes the validated actor name when there is one (LDB-A20), else the id placeholder.
         const authorRow = await db
           .prepare(
-            `INSERT INTO authors (user_id, name, first_seen_at, last_seen_at, name_source) VALUES (?, ?, ?, ?, 'client')
+            `INSERT INTO authors (user_id, name, first_seen_at, last_seen_at, name_source) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at
          WHERE authors.last_seen_at IS NULL OR authors.last_seen_at < ?
          RETURNING name`,
           )
-          .bind(userId, userId, at, at, staleBefore)
+          .bind(userId, actorName || userId, at, at, actorName ? "user" : "client", staleBefore)
           .first<{ name: string }>();
         name = authorRow?.name ?? name ?? (await db.prepare("SELECT name FROM authors WHERE user_id = ?").bind(userId).first<{ name: string }>())?.name;
       }

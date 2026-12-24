@@ -178,6 +178,12 @@ field a caller controls.
   JS/Python signers are all in the adoption guide §2.1 — don't re-derive the
   recipe by hand; build your signer against the frozen vector file,
   `db/tests/vectors/client-signing.json` (`LDB-A4`), and diff.
+
+  Optional, unsigned (like `X-Request-ID`; the signing string and vectors are unchanged): `X-Akl-Actor-Name:
+  <the actor's current Discord username>`, `^[a-z0-9_.]{2,32}$`. A client holding `act-as-user` may send it with
+  any request; once every check has passed, a name that differs from the stored one (ignoring ASCII case) and is
+  not admin-set becomes the author's name, the same rename a sign-in does (`LDB-A20`..`A22`). Any other value,
+  or none, and every other client, is ignored: never an error.
   `scripts/client-sign.mjs` in this repo wraps the same signer as a CLI
   (prints one `Name: value` header line per signed header, for `curl -H`);
   `scripts/ops-call.sh` wraps that for a maintainer's own signed admin
