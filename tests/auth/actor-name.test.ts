@@ -94,7 +94,7 @@ describe("[LDB-A20] a valid X-Akl-Actor-Name on an act-as-user client sets the a
     const v0 = (await head()).version;
     const r = await a.call(5, "newname");
     expect(r.out.name).toBe("newname");
-    expect(await authorRow(a.actor)).toMatchObject({ name: "newname", name_source: "user", last_seen_at: at(0).toISOString() });
+    expect(await authorRow(a.actor)).toMatchObject({ name: "newname", name_source: "user", last_seen_at: at(5).toISOString() });
     expect((await head()).version).toBe(v0 + 1);
     // the rename is ONE write: select + one update, nothing else on `authors`
     expect(authorStmts(r.sqls)).toHaveLength(2);
@@ -107,6 +107,21 @@ describe("[LDB-A20] a valid X-Akl-Actor-Name on an act-as-user client sets the a
     expect(await authorRow(a.actor)).toMatchObject({ name: "second_name", last_seen_at: at(90).toISOString() });
     expect(authorStmts(r.sqls).filter((s) => /^\s*(INSERT|UPDATE)/i.test(s))).toHaveLength(1);
     expect(authorStmts(r.sqls)).toHaveLength(2);
+  });
+
+  it("[LDB-A20] every rename moves last_seen_at to the request time, so authors_modified_at never goes backwards", async () => {
+    const a = await setup("act-as-user");
+    const b = await setup("act-as-user");
+    await a.call(0, "first_a");
+    await b.call(20, "first_b"); // another author inserted at t0+20
+    expect((await head()).modified_at).toBe(at(20).toISOString());
+    await a.call(30, "second_a"); // renamed inside A's hour: last_seen_at was not due
+    expect((await authorRow(a.actor))!.last_seen_at).toBe(at(30).toISOString());
+    expect((await head()).modified_at).toBe(at(30).toISOString());
+    // never backwards: a later stored value stays
+    await rawDb.prepare("UPDATE authors SET last_seen_at = ? WHERE user_id = ?").bind(at(500).toISOString(), a.actor).run();
+    await a.call(40, "third_a");
+    expect((await authorRow(a.actor))!.last_seen_at).toBe(at(500).toISOString());
   });
 
   it("[LDB-A20] invalid or absent values are ignored, never an error", async () => {

@@ -44,18 +44,18 @@ export function d1AuthStore(db: D1Database): AuthStore {
         .first<{ name: string; last_seen_at: string | null; name_source: string }>();
       const due = !known || known.last_seen_at === null || known.last_seen_at < staleBefore;
       // [LDB-A20] A validated actor name that really differs (ASCII case-insensitively) from the stored one, on a row
-      // nobody admin-named: ONE conditional UPDATE, the sign-in rename (`name_source = 'user'`), carrying the due
-      // `last_seen_at` refresh. `name IS ?` is the compare-and-set: an admin rename or a sign-in landing between the
+      // nobody admin-named: ONE conditional UPDATE, the sign-in rename (`name_source = 'user'`), that also moves
+      // `last_seen_at` to `at` (never backwards), because `authors_head_on_rename` takes `modified_at` from it. `name IS ?` is the compare-and-set: an admin rename or a sign-in landing between the
       // read above and this write makes it match nothing, and that write wins.
       if (known && actorName && known.name_source !== "admin" && asciiLower(known.name) !== actorName) {
         const renamed = await db
           .prepare(
             `UPDATE authors SET name = ?1, name_source = 'user',
-               last_seen_at = CASE WHEN last_seen_at IS NULL OR last_seen_at < ?2 THEN ?3 ELSE last_seen_at END
-             WHERE user_id = ?4 AND name_source <> 'admin' AND name IS ?5
+               last_seen_at = CASE WHEN last_seen_at IS NULL OR last_seen_at < ?2 THEN ?2 ELSE last_seen_at END
+             WHERE user_id = ?3 AND name_source <> 'admin' AND name IS ?4
              RETURNING name`,
           )
-          .bind(actorName, staleBefore, at, userId, known.name)
+          .bind(actorName, at, userId, known.name)
           .first<{ name: string }>();
         if (renamed) return renamed.name;
         return (await db.prepare("SELECT name FROM authors WHERE user_id = ?").bind(userId).first<{ name: string }>())?.name ?? null;
