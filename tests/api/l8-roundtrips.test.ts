@@ -227,11 +227,24 @@ describe("[LDB-L8] D1 round trips per successful write -- one row per route", ()
     expect(count).toBeLessThanOrEqual(2);
   });
 
-  it("[LDB-L8] [LDB-L8a] PATCH rename (renameLayout): <= 2 -- was 3 before removing the redundant name-clash pre-read", async () => {
+  it("[LDB-L8] [LDB-L8a] PATCH rename (renameLayout): <= 3 -- load, commit, and the tombstone lookup (LDB-P9) alongside them", async () => {
     const name = uniqueName("l8-rename-from");
     const created = await seed(OWNER, name);
     const { count } = await countedCall((b) => renameLayout(b, clock, actorFor(OWNER), created.layout.id, uniqueName("l8-rename-to"), STAR, null));
-    expect(count).toBeLessThanOrEqual(2);
+    expect(count).toBeLessThanOrEqual(3);
+  });
+
+  it("[LDB-L8] [LDB-L8c] PATCH rename onto a tombstoned name: <= 4, the same for 1 liker as for 5", async () => {
+    for (const likers of [1, 5]) {
+      const name = uniqueName(`l8-rename-inherit-${likers}`);
+      const dead = await seed(OWNER, name);
+      for (let i = 0; i < likers; i++) await likeLayout(bindings, clock, actorFor(`90000000000000091${i}`), dead.layout.id, null);
+      await deleteLayout(bindings, clock, actorFor(OWNER), dead.layout.id, STAR, null);
+      const live = await seed(OWNER, uniqueName("l8-rename-inherit-from"));
+      const { count, result } = await countedCall((b) => renameLayout(b, clock, actorFor(OWNER), live.layout.id, name, STAR, null));
+      expect(result.layout.like_count).toBe(likers);
+      expect(count).toBeLessThanOrEqual(4);
+    }
   });
 
   it("[LDB-L8] DELETE (deleteLayout): <= 2", async () => {

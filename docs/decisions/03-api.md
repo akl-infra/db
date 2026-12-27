@@ -354,7 +354,9 @@ A `liked` event's `via` is normally the liking user's own lane
 `POST /v1/layouts` on a name a tombstone currently holds copies that
 tombstone's likes onto the new record as `liked` events in this shape,
 `detail: {from: <tombstone id>}` naming the source record; the tombstone
-keeps its own likes/history untouched and stays restorable.
+keeps its own likes/history untouched and stays restorable. **Amended
+2026-12-27:** a rename onto such a name does the same, on top of the
+layout's own likes (nobody twice, and never someone who unliked it).
 
 Cmini's magic is never akl.gg's (`17-magic-ownership.md`, M1): an imported
 payload never carries `magic` (dropped from upstream's detail before it's

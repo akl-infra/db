@@ -575,16 +575,19 @@ export function d1EventStore(db: D1Database): EventStore {
       // One `liked` event per former liker -- same shape `appendLike`'s own
       // event insert would have written, same live-layout guard, and ALSO
       // guarded against a real, direct like from this exact user landing in the
-      // tiny window between the create's own commit and this batch.
+      // tiny window between the create's own commit and this batch. A rename
+      // (LDB-P9) can also reach a layout people already acted on: whoever likes
+      // it keeps their one like, and whoever unliked it stays unliked.
       const eventStmts = a.userIds.map((userId) =>
         db
           .prepare(
             `INSERT INTO events (at, kind, layout_id, name, owner, format, rev, actor, via, admin, detail_json, before_json, after_json, source_client, source_version)
          SELECT ?, 'liked', ?, ?, ?, NULL, NULL, ?, ?, 0, ?, NULL, NULL, ?, ?
          WHERE EXISTS (SELECT 1 FROM layouts WHERE id = ? AND deleted = 0)
-           AND NOT EXISTS (SELECT 1 FROM likes WHERE layout_id = ? AND user_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM likes WHERE layout_id = ? AND user_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM events WHERE layout_id = ? AND kind = 'unliked' AND actor = ?)`,
           )
-          .bind(at, a.layoutId, a.name, a.owner, userId, a.via, detailJson, a.source.client, a.source.version, a.layoutId, a.layoutId, userId),
+          .bind(at, a.layoutId, a.name, a.owner, userId, a.via, detailJson, a.source.client, a.source.version, a.layoutId, a.layoutId, userId, a.layoutId, userId),
       );
 
       // The `likes` rows themselves, copied one INSERT per liker (same guard)
@@ -596,9 +599,10 @@ export function d1EventStore(db: D1Database): EventStore {
             `INSERT INTO likes (layout_id, user_id, at, via)
          SELECT ?, ?, ?, ?
          WHERE EXISTS (SELECT 1 FROM layouts WHERE id = ? AND deleted = 0)
-           AND NOT EXISTS (SELECT 1 FROM likes WHERE layout_id = ? AND user_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM likes WHERE layout_id = ? AND user_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM events WHERE layout_id = ? AND kind = 'unliked' AND actor = ?)`,
           )
-          .bind(a.layoutId, userId, at, a.via, a.layoutId, a.layoutId, userId),
+          .bind(a.layoutId, userId, at, a.via, a.layoutId, a.layoutId, userId, a.layoutId, userId),
       );
 
       const results = await db.batch([

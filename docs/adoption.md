@@ -813,7 +813,8 @@ curl -sX PATCH …/v1/layouts/01ARZ3ND… -H 'If-Match: "spark:1"' <signed> \
 ```
 
 A `{name}` body writes a `renamed` event (layout scope, `If-Match:
-"layout:<n>"`); a `{format, fingermap}` body a `fingermap` event; anything
+"layout:<n>"`), then, when a deleted layout last held that name, one `liked`
+event (`via: "name_inherited"`) per like it carries over, as a create does; a `{format, fingermap}` body a `fingermap` event; anything
 else naming `format` (including several edits at once) an `updated` event
 with `detail.fields` naming which keys changed. **Any mix of a rename with
 a format edit (`{name, fingermap}`, `{name, magic}`, `{name, alts}`,

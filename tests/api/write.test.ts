@@ -608,6 +608,73 @@ describe("[LDB-P9] a re-added tombstoned name inherits the tombstone's likes", (
     expect(secondLikes.map((r) => r.user_id)).toEqual(["p9-liker-restore"]);
   });
 
+  async function renameViaHttp(id: string, headers: Record<string, string>, name: string): Promise<CreatedBody> {
+    const res = await writeFetch(`/v1/layouts/${id}`, "PATCH", { ...headers, "If-Match": "*" }, { name });
+    expect(res.status).toBe(200);
+    return res.json<CreatedBody>();
+  }
+
+  it("[LDB-P9] renaming onto a tombstoned name adds its likes to the layout's own, nobody counted twice", async () => {
+    const fake = actorFixture();
+    const owner = register(fake, `tok-${uniqueName("p9-rn")}`, "p9-owner-rn");
+    const both = register(fake, `tok-${uniqueName("p9-rn-b")}`, "p9-rn-both");
+    const old = register(fake, `tok-${uniqueName("p9-rn-o")}`, "p9-rn-old");
+    const own = register(fake, `tok-${uniqueName("p9-rn-n")}`, "p9-rn-own");
+
+    const name = uniqueName("p9-rn");
+    const dead = await createViaHttp(owner, name);
+    await likeAs(dead.id, both);
+    await likeAs(dead.id, old);
+    await deleteViaHttp(dead.id, dead.layout_rev, owner);
+
+    const live = await createViaHttp(owner, uniqueName("p9-rn-from"));
+    await likeAs(live.id, both);
+    await likeAs(live.id, own);
+    const renamed = await renameViaHttp(live.id, owner, name);
+    expect(renamed.like_count).toBe(3);
+
+    const likeRows = await testStore.rows<{ user_id: string }>("likes", { layout_id: live.id }, ["user_id"]);
+    expect(likeRows.map((r) => r.user_id)).toEqual(["p9-rn-both", "p9-rn-old", "p9-rn-own"]);
+    const events = await eventsFor(live.id);
+    expect(events.map((e) => e.kind)).toEqual(["created", "format_added", "liked", "liked", "renamed", "liked"]);
+    expect(events[5]).toMatchObject({ via: "name_inherited", actor: "p9-rn-old", detail: { from: dead.id } });
+    expect(await testStore.rows("likes", { layout_id: dead.id })).toHaveLength(2);
+  });
+
+  it("[LDB-P9] a rename never brings back a like its user took off this layout", async () => {
+    const fake = actorFixture();
+    const owner = register(fake, `tok-${uniqueName("p9-un")}`, "p9-owner-un");
+    const liker = register(fake, `tok-${uniqueName("p9-un-l")}`, "p9-un-liker");
+
+    const name = uniqueName("p9-un");
+    const dead = await createViaHttp(owner, name);
+    await likeAs(dead.id, liker);
+    await deleteViaHttp(dead.id, dead.layout_rev, owner);
+    const live = await createViaHttp(owner, uniqueName("p9-un-from"));
+    expect((await renameViaHttp(live.id, owner, name)).like_count).toBe(1);
+
+    expect((await writeFetch(`/v1/layouts/${live.id}/like`, "DELETE", liker)).status).toBe(200);
+    await renameViaHttp(live.id, owner, uniqueName("p9-un-away"));
+    expect((await renameViaHttp(live.id, owner, name)).like_count).toBe(0);
+  });
+
+  it("[LDB-P9] respelling a layout's own name (case only) inherits nothing", async () => {
+    const fake = actorFixture();
+    const owner = register(fake, `tok-${uniqueName("p9-case")}`, "p9-owner-case");
+    const liker = register(fake, `tok-${uniqueName("p9-case-l")}`, "p9-case-liker");
+
+    const name = uniqueName("p9-case");
+    const dead = await createViaHttp(owner, name);
+    await likeAs(dead.id, liker);
+    await deleteViaHttp(dead.id, dead.layout_rev, owner);
+    // A restore into the name inherits nothing, so the liked tombstone is still there to be picked up.
+    const live = await createViaHttp(owner, uniqueName("p9-case-from"));
+    await deleteViaHttp(live.id, live.layout_rev, owner);
+    expect((await writeFetch(`/v1/layouts/${live.id}/restore`, "POST", owner, { name })).status).toBe(200);
+
+    expect((await renameViaHttp(live.id, owner, name.toUpperCase())).like_count).toBe(0);
+  });
+
   it("[LDB-P9] /v1/changes shows the inherited 'liked' events with via: name_inherited", async () => {
     const fake = actorFixture();
     const owner = register(fake, `tok-${uniqueName("p9-feed")}`, "p9-owner-feed");

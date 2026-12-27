@@ -42,7 +42,7 @@ import {
   type CommitResult,
   type EventDbRow,
 } from "./events";
-import { checkName, normalizeName } from "./names";
+import { checkName, foldName, normalizeName } from "./names";
 import {
   byRefWithFormats,
   fullWire,
@@ -271,6 +271,22 @@ export interface LayoutOnlyOutcome {
   formats: Map<string, FormatRow>;
 }
 
+// LDB-P9: copies a tombstone's likes onto the live layout that just took its
+// name (createLayout, renameLayout). LDB-L8c: one batch, however many likers.
+async function inheritLikes(store: Store, now: Clock, layout: LayoutRow, tombstoneId: string | null, userIds: string[], source: Source): Promise<LayoutRow> {
+  if (tombstoneId === null || userIds.length === 0) return layout;
+  const { like_count } = await appendInheritedLikes(store, now, {
+    layoutId: layout.id,
+    name: layout.name,
+    owner: layout.owner,
+    userIds,
+    via: "name_inherited",
+    detail: { from: tombstoneId },
+    source,
+  });
+  return { ...layout, like_count };
+}
+
 // POST /v1/layouts: a create is TWO events in one batch (21-formats.md
 // §2.2) -- `created` (layout scope) then `format_added` (the named
 // format's scope). LDB-P9: a name currently held by a tombstone (any
@@ -322,22 +338,7 @@ export async function createLayout(env: Bindings, now: Clock, actor: Actor, body
   // overlapping them halves the wall-clock cost of paying for both.
   const [{ tombstoneId, userIds }, result] = await Promise.all([store.layouts.tombstoneLikers(body.name), commitAndMapErrors(store, now, () => Promise.resolve(input))]);
 
-  let layout = result.layout;
-  if (tombstoneId !== null && userIds.length > 0) {
-    // LDB-L8c: every inherited like used to be its own `appendLike` call
-    // (a read, a pre-check, a batch EACH -- 3 D1 round trips per liker).
-    // One batch instead, however many likers.
-    const { like_count } = await appendInheritedLikes(store, now, {
-      layoutId: layout.id,
-      name: layout.name,
-      owner: layout.owner,
-      userIds,
-      via: "name_inherited",
-      detail: { from: tombstoneId },
-      source,
-    });
-    layout = { ...layout, like_count };
-  }
+  const layout = await inheritLikes(store, now, result.layout, tombstoneId, userIds, source);
   return { layout, formats: result.formats, format: chained.format, lineage: lin, payload: chained.payload };
 }
 
@@ -478,7 +479,8 @@ function runEdit(format: string, verb: FormatEditField, edit: ((p: any, arg: any
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-// PATCH {name}: layout scope only.
+// PATCH {name}: layout scope only. LDB-P9: taking a name a tombstone holds
+// adds that tombstone's likes to the layout's own, exactly as a create does.
 export async function renameLayout(env: Bindings, now: Clock, actor: Actor, ref: string, name: string, ifMatchHeader: IfMatch, version: string | null): Promise<LayoutOnlyOutcome> {
   const store = toStore(env.DB);
   name = normalizeName(name); // NFC before check and store (LDB-N2)
@@ -487,10 +489,12 @@ export async function renameLayout(env: Bindings, now: Clock, actor: Actor, ref:
   requireScopedIfMatch(ifMatchHeader, "layout"); // MF-11: before any read
   const source: Source = { client: actor.source_client, version };
 
+  let oldName = "";
   const build = async (): Promise<CommitInput> => {
     const { lwf, admin } = await loadForWrite(store, ref, actor, { allowDeleted: false });
     const checked = requireScopedIfMatch(ifMatchHeader, "layout");
     await requireLayoutRev(store, lwf.layout, checked, lwf.formats);
+    oldName = lwf.layout.name;
     const upstream = nextUpstream(lwf.layout.upstream, actor.via, true);
     const clientId = destructiveClientOf(actor);
     return {
@@ -513,8 +517,12 @@ export async function renameLayout(env: Bindings, now: Clock, actor: Actor, ref:
     };
   };
 
-  const result = await commitAndMapErrors(store, now, build);
-  return { layout: result.layout, formats: result.formats };
+  // Concurrent like createLayout's: the tombstone is never the row being renamed.
+  const [{ tombstoneId, userIds }, result] = await Promise.all([store.layouts.tombstoneLikers(name), commitAndMapErrors(store, now, build)]);
+  // A respelling of the same name (foldName) takes no new name, so it inherits nothing.
+  if (foldName(oldName) === foldName(name)) return { layout: result.layout, formats: result.formats };
+  const layout = await inheritLikes(store, now, result.layout, tombstoneId, userIds, source);
+  return { layout, formats: result.formats };
 }
 
 // PATCH {format, fingermap | magic}: applied in order to a clone of that
