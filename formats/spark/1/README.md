@@ -168,6 +168,22 @@ unlisted pairs use the reader's defaults; a magic rule that `emit`s an entry's
 PATCH takes `{"format":"spark/1","shift":{...}}` (whole object). There is no
 `has_shift` flag, and `?format=mana2/1` omits the field, as it omits `alts`.
 
+## Two characters on one key (API 1.47)
+
+A key may carry `output`, the two characters one press types, instead of `char`:
+
+```json
+{ "output": "th", "row": 1, "col": 4, "finger": "LI" }
+```
+
+Exactly two code points, not whitespace only, never beside `char`, and no two
+keys with the same `output`. `t` and `h` may also have their own keys. A key
+with neither `char` nor `output` is a free position. Magic, alts, combo keys
+and `PATCH`'s `fingermap` name single characters, so they cannot name this key;
+change it with `PUT`. `?format=mana2/1` writes `skip` in its place. A reader
+that does not know `output` sees a free position and must not write the whole
+payload back.
+
 ## Off-layout alt characters and space triggers (API 1.38)
 
 An `alts[].ngram` literal need not be one of the layout's keys: `"\""` (the

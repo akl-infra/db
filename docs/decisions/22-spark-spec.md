@@ -123,9 +123,9 @@ on more than one position (a duplicate letter, §3).
 
 ## 3. Keys
 
-`keys` is a required, ordered array. Each entry is `{char?, row, col,
+`keys` is a required, ordered array. Each entry is `{char?, output?, row, col,
 finger}`. `row`, `col` and `finger` are required on every entry, including
-a free position (no `char`): there is no "positionless" entry, and a free
+a free position (no `char` and no `output`): there is no "positionless" entry, and a free
 position still needs a finger for the hand split and the mana2 fingermap.
 
 *Schema: `db/formats/spark/1/schema.json:18-29` (`required: ["row","col","finger"]`).*
@@ -136,6 +136,19 @@ every `LT`/`RT` whose column disagrees with its side) to `LT`/`RT` by
 column at import time (§8); nothing downstream ever sees `TB` again.
 
 *Schema: `db/formats/spark/1/schema.json:26-28`. LDB-F28.*
+
+**`output`: one key, two characters** (API 1.47, LDB-F87). A key that types
+two characters with one press, such as a `th` key, carries `output` instead of
+`char`: `{"output": "th", "row": 1, "col": 4, "finger": "LI"}`. It is exactly
+two code points, not whitespace only, never beside a `char`, and no two keys
+share one. Nothing else is checked: `t` and `h` may have their own keys or not,
+and a combo may have the same output. The key is not a character of the layout,
+so nothing that names a key by its character can name it (§5 magic, §5a alts,
+§5b combo keys, `fingermap`), and it adds no compiled magic rows: a rule after
+`h` belongs to the character `h` (§5.4). `char` is never used for two
+characters; one old layout has such a `char`, which is still stored and read.
+
+*Schema: `db/formats/spark/1/schema.json`'s `key` `$def` (length). Semantics: `db/formats/spark/1/index.ts`'s `validateOutputs`.*
 
 The same character may appear on more than one entry (a mirrored key on
 both hands, e.g. two `y`s). `keys` is never resorted or canonicalised by
@@ -491,6 +504,7 @@ error}`. Checks run in this order, each stopping at the first failure:
 |---|---|---|---|
 | 1 | JSON Schema (`schema.json`, `additionalProperties: false` everywhere) | `invalid_payload` | the failing instance path |
 | 2 | no two `keys` entries share `(row, col)` | `invalid_payload` | `/keys/<i>` of the second entry |
+| 2a | `keys[].output` (§3) -- never beside `char`, not whitespace only, no two keys with the same one (its length is check 1's) | `invalid_payload` | `/keys/<i>/output` |
 | 3 | a `char` is never `" "` | `invalid_payload` | `/keys/<i>` |
 | 4 | on `iso`, row 2 is at most one column wider than rows 0-1 | `invalid_payload` | `/keys` |
 | 5 | no `LT`/`RT` finger on rows 0-2 | `invalid_payload` | `/keys/<i>` |
@@ -540,6 +554,10 @@ the analysed key; every later occurrence lowers to a `skip` cell: the
 position (and its finger, for stats) survives, the character does not.
 
 *`db/formats/mana2/1/translate.ts:419-432` (comment and implementation); `db/formats/spark/1/fixtures/905-duplicate-chars.{json,mana2-1.json}` (the `y` at row 1 col 4 becomes `skip`). LDB-F33.*
+
+**A two-character key is a documented, permanent loss** (API 1.47, LDB-F87):
+mana2 has one character per token, so a key with `output` lowers to a `skip`
+cell too. The position and its finger survive, the two characters do not.
 
 An empty layout still lowers: it emits a single empty-string `fingers`
 row, since mana2's own schema requires at least one row. Magic intent is

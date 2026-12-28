@@ -279,7 +279,10 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   invalid_alts, donation_conflict, typegg_unavailable; 429's `scope` gains "typegg_user". Additive (migrations/0042).
 // 46 (2026-12-21, LDB-B5043): spark/1's `combos[].output` may repeat when it is a shift label (`⇧`/`⇪`: Shift typed by two
 //   combos, one per hand). Validation only: no shape, field or route change; every payload valid before stays valid and reads the same.
-export const WIRE_VERSION = 46;
+// 47 (2026-12-28, LDB-F87): a spark/1 key may carry `output`, the two characters one press types (a `th` key), instead of
+//   `char`. Stored as written; `?format=mana2/1` lowers it to a `skip` cell. One additive optional field; no envelope flag, no
+//   route change, no migration; every payload valid before stays valid and reads the same.
+export const WIRE_VERSION = 47;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));

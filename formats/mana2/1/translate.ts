@@ -528,6 +528,9 @@ export function fromSpark(p: SparkPayload): Mana2Payload {
     }
   }
 
+  // LDB-F87: mana2 has one character per token, so a key's two-character
+  // `output` cannot be written. It lowers to a `skip` cell (position and
+  // finger kept, nothing typed), like a duplicate letter: a documented loss.
   const analysed = firstOccurrencePerChar(p.keys); // char -> the one entry (by reference) that keeps its char
   for (const k of p.keys) {
     const keepsChar = k.char !== undefined && analysed.get(k.char) === k;

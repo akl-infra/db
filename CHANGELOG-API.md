@@ -28,6 +28,24 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.47 — A key may type two characters
+
+A `spark/1` key may carry `output`, exactly two code points typed by one
+press, instead of `char`: `{"output": "th", "row": 1, "col": 4, "finger":
+"LI"}`. Refused with `invalid_payload` at `/keys/<i>/output`: `output` and
+`char` on one key, any other length, whitespace only, and the same `output` on
+two keys. Nothing else is checked: `t` and `h` may have keys of their own or
+not, and a combo may give the same text. No existing layout has the field, and
+all of them read as before.
+
+For readers: a key with neither `char` nor `output` is a free position, so a
+reader that does not know `output` shows this key as free. Such a reader must
+not write the whole payload back (use `PATCH`), or the key is lost. Magic,
+combos, alts and `PATCH`'s `fingermap` name single characters and cannot name
+this key. `?format=mana2/1` has no such key and writes `skip` in its place
+(position and finger kept, the two characters lost). No route or envelope
+change, no flag, no migration. LDB-F87, LDB-F88.
+
 ## 1.46 — Two combos may share a shift output
 
 `spark/1` now accepts several `combos[]` entries with the same `output` when

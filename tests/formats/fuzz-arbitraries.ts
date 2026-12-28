@@ -28,7 +28,9 @@ const colArb = fc.oneof({ weight: 8, arbitrary: fc.integer({ min: 0, max: 12 }) 
 export const payloadArb: fc.Arbitrary<Record<string, unknown>> = fc
   .uniqueArray(charArb, { minLength: 1, maxLength: 14 })
   .chain((chars) => {
-    const keys = fc.tuple(...chars.map((c) => fc.record({ char: fc.constant(c), row: fc.integer({ min: -1, max: 4 }), col: colArb, finger: fingerArb })));
+    // (one key in eight types two characters instead: `output`, API 1.47; a repeated one is a refusal the properties must survive)
+    const label = (c: string) => fc.oneof({ weight: 7, arbitrary: fc.constant({ char: c } as { char?: string; output?: string }) }, { weight: 1, arbitrary: fc.tuple(charArb, charArb).map(([a, b]) => ({ output: a + b })) });
+    const keys = fc.tuple(...chars.map((c) => fc.record({ label: label(c), row: fc.integer({ min: -1, max: 4 }), col: colArb, finger: fingerArb }).map(({ label: l, ...at }) => ({ ...l, ...at }))));
     const lit = fc.oneof(fc.constantFrom(...chars), charArb);
     const alt = fc.oneof(
       fc.record({ ngram: fc.tuple(lit), fingers: fc.tuple(fingerArb) }),

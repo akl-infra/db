@@ -29,8 +29,13 @@
 // every MAGIC-REFERENCED char is validated unique first (index.ts's
 // `validateMagicKeysUnique`); a plain duplicate letter with no magic
 // reference is fine and carries no such guarantee.
+// `output` (API 1.47, LDB-F87): the two characters one press of this key
+// types (a `th` key), INSTEAD of `char`. Such a key is not free, and it is
+// not a character of the layout either: nothing that looks a key up by its
+// char (magic, combos, setFingermap) can name it.
 export interface Key {
   char?: string;
+  output?: string;
   row: number;
   col: number;
   finger: string;

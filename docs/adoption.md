@@ -451,7 +451,8 @@ are registered today:
   two additive optional fields, `alts` (per-ngram alternate fingerings)
   and `combos` (two-key chords), both absent when empty
   (design/alts/07-format.md), and `shift` (one-shot shift keys and pair
-  overrides, API 1.41; docs/decisions/22-spark-spec.md §5c). No board word (decision `26-no-board.md`):
+  overrides, API 1.41; docs/decisions/22-spark-spec.md §5c). A key may type two
+  characters (`output` instead of `char`, API 1.47). No board word (decision `26-no-board.md`):
   which board a layout is drawn or analysed on is the reader's own choice,
   never the record's.
 - **`mana2/1`** — an **output-only, derived** shape: a mana2 `.jsonc`
@@ -724,8 +725,11 @@ Each scope has its own `If-Match` token (§below) and its own rev; a create
 is the one write that touches both scopes at once, in a single request.
 
 **`spark/1` payloads.** `payload.keys` is a required, ordered array of
-`{char?, row, col, finger}` entries — `char` is optional (absent means a
-free position that still needs a finger); the same character may appear on
+`{char?, output?, row, col, finger}` entries — `char` is optional (absent means a
+free position that still needs a finger), and `output` (API 1.47) stands in its
+place on a key that types two characters with one press
+(`{"output":"th","row":1,"col":4,"finger":"LI"}`): exactly two code points, never
+beside `char`, no two keys with the same one; the same character may appear on
 more than one entry (a mirrored key). `finger` is one of `LP LR LM LI RI RM
 RR RP LT RT`. There is no `board` field at all (a payload carrying one is
 refused): a record never says what board it is drawn on. `magic` is optional
@@ -1103,7 +1107,9 @@ down, never a lossy write target on the way up. What may genuinely be
 *absent* on the mana2 side without holding: an empty layout emits a single
 empty-string `fingers` row (mana2's own schema requires ≥ 1); `magic`
 intent is flattened to `magic.rules[]` (the idiom is gone, the rows are
-not — this is the whole point of "lowering", §3 above); `board` is always
+not — this is the whole point of "lowering", §3 above); a key that types two
+characters (`output`, API 1.47) becomes a `skip` cell, its two characters lost;
+`board` is always
 dropped, never held (`spark/1` has no board field) — and on the way down
 the emitted `board` is always the fixed ANSI row stagger `[0, 0.25, 0.75]`.
 Test it against the real mana2 loader, not a re-implementation of its rules:

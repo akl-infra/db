@@ -5157,6 +5157,23 @@
                         }
                       }
                     },
+                    "output": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "maxLength": {
+                          "type": "number"
+                        },
+                        "minLength": {
+                          "type": "number"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "row": {
                       "type": "object",
                       "fields": {

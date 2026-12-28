@@ -120,7 +120,8 @@ export interface Shift {
   pairs?: ShiftPair[];
 }
 
-// keys: one entry per PHYSICAL position -- `char` absent means a free
+// keys: one entry per PHYSICAL position -- `char` absent (and no `output`,
+// LDB-F87: the two characters one press types) means a free
 // position (the old separate `free` array is gone, folded in here). The
 // same `char` may repeat across several entries (duplicate letters, e.g. a
 // mirrored 'y' on both hands); every char a magic construct NAMES must be
@@ -331,6 +332,26 @@ function findDuplicatePosition(p: Payload): DupPosition | null {
     const prior = firstPath.get(key);
     if (prior !== undefined) return { row: pos.row, col: pos.col, paths: [prior, path] };
     firstPath.set(key, path);
+  }
+  return null;
+}
+
+// API 1.47 (LDB-F87): a key's `output`, the two characters one press types.
+// The schema holds its length; here: never beside `char`, not whitespace
+// only, and one key per output (a reader could not tell which key types it).
+// Everything else is stored as written: `th` beside `t` and `h` keys, or with
+// neither on the layout, and the same text as a combo's output.
+function validateOutputs(p: Payload): ErrBody | null {
+  const seen = new Map<string, number>();
+  for (let i = 0; i < p.keys.length; i++) {
+    const { char, output } = p.keys[i]!;
+    if (output === undefined) continue;
+    const path = `/keys/${i}/output`;
+    if (char !== undefined) return { error: "invalid_payload", message: `a key has either char or output, never both, got char ${JSON.stringify(char)} and output ${JSON.stringify(output)}`, path };
+    if (output.trim() === "") return { error: "invalid_payload", message: `keys[].output must not be only whitespace, got ${JSON.stringify(output)}`, path };
+    const prior = seen.get(output);
+    if (prior !== undefined) return { error: "invalid_payload", message: `duplicate keys[].output ${JSON.stringify(output)} (/keys/${prior}, /keys/${i})`, path };
+    seen.set(output, i);
   }
   return null;
 }
@@ -702,6 +723,9 @@ export function validate(p: unknown): ValidationResult {
       },
     };
   }
+
+  const outputErr = validateOutputs(payload);
+  if (outputErr) return { ok: false, error: outputErr };
 
   const mirrorErr = validateMirroredKeys(payload);
   if (mirrorErr) return { ok: false, error: mirrorErr };
