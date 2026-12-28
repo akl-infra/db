@@ -196,7 +196,7 @@ key, must still be one of the layout's keys (LDB-F22, LDB-F71).
 
 ## Mirrored keys (API 1.41)
 
-`magic.mirrored_keys` is an optional array of `{key, prefer, except?}`. `key` is
+`magic.mirrored_keys` is an optional array of `{key, prefer, except?, start?, before?, dodge?}`. `key` is
 one code point, a letter that sits on EXACTLY TWO positions of `keys` (a repeated
 char, one per hand). `prefer` is `"opposite"` or `"same"`: which copy types after
 a key (the opposite-hand copy / the same-hand copy). `except` (absent == `[]`)
@@ -224,6 +224,8 @@ compiles differently (LDB-F76, LDB-F77, LDB-F78).
 
 
 `mirrored_keys[].start` (`left` | `right`, absent == left, LDB-F76/F77): the copy that types the letter when the prior has no hand (a word start with no thumb space). The mana2/1 projection of a mirrored layout is lossy (one copy of the letter survives; the rows name the stand-in copies).
+
+`mirrored_keys[].before` (API 1.48, LDB-F90): an optional array of contexts of 1 or 2 code points, the same shape and canonical order as `except`; an empty array is dropped. `mirrored_keys[].dodge` (`left` | `right`, absent == dodge off): dodge sfb / sfs is on and the value is the copy preferred on a tie. With `dodge` the canonical form drops `except`, `before` and `start` and writes `prefer: "opposite"`; a payload carrying both is accepted, and the compile here reads a dodge key as that canonical form. Payloads without the two fields are unchanged. akldb has no refusal for older clients that would drop them (LDB-F90).
 
 A mirrored letter as a CONTEXT (API 1.43, LDB-F79): it may be a magic rule's `after` (string or skip-array
 character), a magic or chiral key's `except` entry, or an adaptive swap's `trigger`; it is still refused as a

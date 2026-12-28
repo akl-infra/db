@@ -28,6 +28,25 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
+## 1.48 — A mirrored key may dodge and name `before`
+
+A `spark/1` `magic.mirrored_keys[]` entry may carry two more optional fields.
+`before` is an array of contexts of 1 or 2 code points each, in the same
+canonical order as `except` (an empty array is dropped). `dodge` is `"left"`
+or `"right"`: dodge sfb / sfs is on, and the value is the copy preferred on a
+tie. Stored and served exactly as written. A reader that reads `dodge` treats
+the key as `prefer: "opposite"` and ignores `except`, `before` and `start`; its
+canonical form drops those three and writes `prefer: "opposite"`. A payload
+that carries `dodge` together with `except`, `before` or `start` is accepted,
+not refused. Existing layouts have none of the fields and read, hash and
+compare as before. No route or envelope change, no flag, no migration.
+
+For readers: a reader that does not know the fields drops them and shows
+different stats for the layout; it must not write the whole payload back. akldb
+does not refuse such a write; guarding it is the client's job.
+`?format=mana2/1` already loses mirrored settings and does not carry the fields.
+LDB-F90, LDB-F91.
+
 ## 1.47 — A key may type two characters
 
 A `spark/1` key may carry `output`, exactly two code points typed by one

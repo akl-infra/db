@@ -132,6 +132,10 @@ export interface MirroredKey {
   except?: string[];
   /** which copy types the letter after a prior with no hand (a word start with no thumb space); absent = left */
   start?: "left" | "right";
+  /** LDB-F90 (API 1.48): contexts of 1-2 code points, same shape and canonical order as `except`; clients read it, the compile here ignores it. */
+  before?: string[];
+  /** LDB-F90: dodge on; the value is the preferred copy on a tie. The compile here reads a dodge key as `prefer: "opposite"` with no `except` and the default `start`. */
+  dodge?: "left" | "right";
 }
 
 export interface AdaptiveSwap {
@@ -210,7 +214,7 @@ function planMirrors(m: MagicIntent, all: readonly KeyPos[] | undefined): Mirror
     const hs = at.map((k) => (k.finger.startsWith("L") ? "L" : k.finger.startsWith("R") ? "R" : null) as "L" | "R" | null);
     const swapped = hs[0] === "R" && hs[1] === "L";
     const hands: [typeof hs[0], typeof hs[0]] = swapped ? [hs[1]!, hs[0]!] : [hs[0]!, hs[1]!];
-    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.prefer, flip: mk.except ?? [], start: mk.start === "right" ? "right" : "left", from: `mirrored_keys[${j}]`, hands, on: hands[0] !== null && hands[1] !== null && hands[0] !== hands[1] });
+    plans.push({ letter: mk.key, left: freshStandIn(taken), right: freshStandIn(taken), prefer: mk.dodge ? "opposite" : mk.prefer, flip: mk.dodge ? [] : (mk.except ?? []), start: mk.start === "right" && !mk.dodge ? "right" : "left", from: `mirrored_keys[${j}]`, hands, on: hands[0] !== null && hands[1] !== null && hands[0] !== hands[1] });
   });
   return plans;
 }

@@ -345,6 +345,22 @@
                 "right"
               ],
               "description": "which copy types the letter after a prior with no hand (a word start with no thumb space): the copy on the left or the right hand; absent == left"
+            },
+            "before": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2
+              },
+              "description": "LDB-F90 (API 1.48): contexts of exactly 1 or 2 code points same shape and canonical order as `except`; absent == none, an empty array is dropped in canonical form"
+            },
+            "dodge": {
+              "enum": [
+                "left",
+                "right"
+              ],
+              "description": "LDB-F90 (API 1.48): dodge sfb / sfs is on; the value is the preferred copy on a tie. absent == dodge off. Canonical form with dodge drops `except`, `before` and `start` and writes `prefer: \"opposite\"`; a payload carrying both is accepted"
             }
           }
         },

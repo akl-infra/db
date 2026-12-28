@@ -5478,6 +5478,45 @@
                 "properties": {
                   "type": "object",
                   "fields": {
+                    "before": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "maxLength": {
+                              "type": "number"
+                            },
+                            "minLength": {
+                              "type": "number"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "dodge": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "enum": {
+                          "type": "array",
+                          "item": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
                     "except": {
                       "type": "object",
                       "fields": {

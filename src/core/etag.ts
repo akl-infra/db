@@ -282,7 +282,10 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 // 47 (2026-12-28, LDB-F87): a spark/1 key may carry `output`, the two characters one press types (a `th` key), instead of
 //   `char`. Stored as written; `?format=mana2/1` lowers it to a `skip` cell. One additive optional field; no envelope flag, no
 //   route change, no migration; every payload valid before stays valid and reads the same.
-export const WIRE_VERSION = 47;
+// 48 (2026-12-28, LDB-F90): spark/1's `magic.mirrored_keys[]` entry may carry `before` (contexts like `except`) and `dodge`
+//   ("left" | "right": dodge sfb / sfs on, the preferred copy on a tie). Stored as written, both together too; additive, no route
+//   change, no migration; every payload valid before stays valid, reads and hashes the same.
+export const WIRE_VERSION = 48;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {
   const hash = await sha256Hex(canonical({ wireVersion: WIRE_VERSION, query: query ?? null }));
