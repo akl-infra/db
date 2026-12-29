@@ -37,6 +37,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
       "rule after string": has((p) => magicKeys(p).some((k) => k.rules?.some((r: any) => typeof r.after === "string"))),
       "rule after array with null": has((p) => magicKeys(p).some((k) => k.rules?.some((r: any) => Array.isArray(r.after) && r.after.includes(null)))),
       "rule after array without null": has((p) => magicKeys(p).some((k) => k.rules?.some((r: any) => Array.isArray(r.after) && !r.after.includes(null)))),
+      "rule that emits two letters, and one that emits three": has((p) => { const n = magicKeys(p).flatMap((k) => (k.rules ?? []).map((r: any) => [...r.emit].length)); return n.includes(2) && n.includes(3); }),
       "magic except": has((p) => magicKeys(p).some((k) => k.except)),
       "chiral": has((p) => p.magic?.chiral_keys?.length),
       "mirrored key (1.41)": has((p) => p.magic?.mirrored_keys?.some((k: any) => k.except?.length && p.keys.filter((x: any) => x.char === k.key).length === 2)),
@@ -150,13 +151,22 @@ export function validateSparkLayout(p) {
 }`;
 
 const tmpDirs: string[] = [];
-function fakeEmulayout(mode: "accept" | "reject") {
+function fakeEmulayout(mode: "accept" | "reject", publishThrows?: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-emulayout-"));
   tmpDirs.push(dir);
   fs.mkdirSync(path.join(dir, "bin"));
   fs.mkdirSync(path.join(dir, "src/lib"), { recursive: true });
   fs.writeFileSync(path.join(dir, "bin/akldb-cache.js"), FAKE_CACHE);
   fs.writeFileSync(path.join(dir, "src/lib/sparkSchema.ts"), FAKE_SCHEMA(mode));
+  if (publishThrows !== undefined) {
+    const modules = {
+      "akldb-spark": "supplementalFromAkldbLayout = () => ({ supplemental: undefined, analyzerMappings: undefined })",
+      "layout-transformer": `transformLayout = (l) => { if (l.name === ${JSON.stringify(publishThrows)}) throw new Error("fake: cannot draw it"); return { ...l, keys: {} }; }`,
+      "layout-codec": "encodeLayout = (l) => [l.name]",
+      "cyanophage-magic": "cyanophageStatsNeedMagicMappings = () => false",
+    };
+    for (const [name, code] of Object.entries(modules)) fs.writeFileSync(path.join(dir, `bin/${name}.js`), `export const ${code};`);
+  }
   return dir;
 }
 afterEach(() => {
@@ -180,6 +190,19 @@ describe("[LDB-EM1] the script against a fake emulayout", () => {
     expect(text).toMatch(/DROPS\s+corpus\/16-skip-magic-rule-after-null/);
     expect(text).toContain("catalog-level parse: ok");
     expect(code).toBe(0);
+  });
+
+  it("[LDB-EM1] a record the reader accepts but the sync cannot publish is rejected; without those functions the step says it was not checked", async () => {
+    const broken = await runScript(fakeEmulayout("accept", "corpus/02-qwerty-3x10"));
+    expect(broken.text).toMatch(/rejected 1\n/);
+    expect(broken.text).toContain("REJECTED corpus/02-qwerty-3x10: stops the sync when published: fake: cannot draw it");
+    expect(broken.code).toBe(1);
+    const fine = await runScript(fakeEmulayout("accept", ""));
+    expect(fine.text).toContain("publish step: ok");
+    expect(fine.code).toBe(0);
+    const absent = await runScript(fakeEmulayout("accept"));
+    expect(absent.text).toMatch(/publish step: NOT CHECKED/);
+    expect(absent.code).toBe(0);
   });
 
   it("[LDB-EM1] a rejecting reader exits 1 and names the record and its message, with no secret from our environment in the reader's", async () => {

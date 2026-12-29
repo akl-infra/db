@@ -10,7 +10,7 @@
 // under bun, its own runtime) over every record of the shape corpus -- tests/emulayout/corpus/*.json plus the
 // frozen spark/1 fixtures -- wrapped in the /v1/layouts?full=1 envelope with the mana2/1 projection akldb itself
 // computes. Third-party code: it runs with a scrubbed environment (no secrets, a throwaway HOME), only the three
-// reader entry points are called, the catalog fetch is served from memory, and nothing of theirs is written
+// reader entry points and the pure functions its sync publishes a record with are called, the catalog fetch is served from memory, and nothing of theirs is written
 // into this repo. It is not a sandbox (bun can still reach the network); the guard is that nothing sensitive is
 // in its environment and the code is public.
 //
@@ -160,6 +160,10 @@ export function fetchEmulayout(dest, ref, env) {
     git(["clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", "--branch", ref, EMULAYOUT_URL, dest]);
     git(["sparse-checkout", "set", "src/lib", "bin"], dest);
   }
+  // Its modules import `$lib/...`; SvelteKit generates that alias on install, which never runs here.
+  const generated = path.join(dest, ".svelte-kit");
+  fs.mkdirSync(generated, { recursive: true });
+  fs.writeFileSync(path.join(generated, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { "$lib": ["../src/lib"], "$lib/*": ["../src/lib/*"] } } }));
   return git(["rev-parse", "HEAD"], dest);
 }
 
@@ -195,6 +199,7 @@ export function summarize(result) {
     dropped,
     rejected,
     catalog: result.catalog,
+    publish: result.publish,
     ok: rejected.length === 0 && result.catalog.ok === true,
     result,
   };
@@ -217,6 +222,8 @@ export function formatReport(title, s, { verbose = false } = {}) {
   for (const r of s.dropped) lines.push(`  DROPS    ${r.name}: ${r.dropped.map((d) => `${d.path.replace(/^layout\./, "")} (${d.reason})`).join("; ")}`);
   for (const r of s.rejected) lines.push(`  REJECTED ${r.name}: ${r.error}`);
   lines.push(`  catalog-level parse: ${s.catalog.ok ? `ok (${s.catalog.layouts} read, ${s.catalog.skipped} skipped)` : `FAILED: ${s.catalog.error}`}`);
+  // Reported, not a failure: the reader decides the gate; a moved function only means this step needs an update here.
+  if (s.publish) lines.push(`  publish step: ${s.publish.ok ? "ok (every accepted record was put through it)" : `NOT CHECKED: ${s.publish.error}`}`);
   return lines.join("\n");
 }
 

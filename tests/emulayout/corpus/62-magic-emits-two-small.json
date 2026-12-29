@@ -1,0 +1,1 @@
+{"keys":[{"char":"i","row":1,"col":7,"finger":"RM"},{"char":"*","row":3,"col":4,"finger":"LT"}],"magic":{"magic_keys":[{"key":"*","rules":[{"after":"i","emit":"ng"}]}]}}
