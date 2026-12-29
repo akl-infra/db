@@ -126,6 +126,27 @@ alts. `mana2/1` continues its documented omission of all alternate fingerings.
 See [integration handoff](../../../docs/fuzzy-v1-integration.md) for client
 requirements and local verification.
 
+## Always alts and alts on one copy (API 1.48)
+
+```json
+{"ngram": ["l", "k"], "fingers": ["LR", "LI"], "always": true}
+{"ngram": ["y", null, "y"], "fingers": ["LR", null, "RP"], "copies": ["left", null, "right"]}
+```
+
+`always` (boolean, absent == false, LDB-F92): the alt is used every time its
+letters are typed on the keys it names, whatever it costs. When two always
+alts give one press different fingers, the one with more letters goes first (a
+`null` is no letter), then the one earlier in `alts`. The order of `alts` is
+stored as written; a writer must keep it. Readers ignore `always` on a
+one-item ngram.
+
+`copies` (LDB-F93) has one item per `ngram` item: `"left"` or `"right"`, the
+hand the copy of a mirrored letter sits on, and `null` for every other item and
+the wildcard. Absent (or all `null`) means every copy. It never decides which
+copy types the letter; the mirrored key's own settings do. The duplicate check
+compares `copies` too, so `yi` may have one alt per copy of `y`. A side on a
+letter that is not mirrored is accepted and means nothing.
+
 ## One-shot shift (API 1.44)
 
 An optional top-level `shift` declares the layout's shift keys for analyzers:

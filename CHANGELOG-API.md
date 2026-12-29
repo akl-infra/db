@@ -28,7 +28,7 @@ this file just gives them a public, versioned home. From here on, a
 `WIRE_VERSION` bump and a line here land in the SAME PR, never one without
 the other (`[LDB-V5]`).
 
-## 1.48 — A mirrored key may dodge and name `before`
+## 1.48 — A mirrored key may dodge and name `before`; an alt may be `always` and name `copies`
 
 A `spark/1` `magic.mirrored_keys[]` entry may carry two more optional fields.
 `before` is an array of contexts of 1 or 2 code points each, in the same
@@ -46,6 +46,21 @@ different stats for the layout; it must not write the whole payload back. akldb
 does not refuse such a write; guarding it is the client's job.
 `?format=mana2/1` already loses mirrored settings and does not carry the fields.
 LDB-F90, LDB-F91.
+
+An `alts[]` entry may carry two more optional fields. `always: true` means the
+author wants the alt used every time its letters are typed on the keys it
+names; absent means the same as `false`. When two always alts give one press
+different fingers, the one with more letters goes first (a `null` is no
+letter), then the one earlier in `alts`, so the order of the array now has a
+meaning: keep it. `copies` has one item per `ngram` item, `"left"`, `"right"`
+or `null`: for a mirrored letter, the copy the alt is about, and `null` for
+everything else. Absent means every copy. Two alts with the same `ngram` (and,
+for one letter, the same finger) are now accepted when their `copies` differ.
+Refused with `invalid_payload` at `/alts/<i>/copies`: another length than
+`ngram`, or a side at the wildcard. A side on a letter that is not mirrored is
+stored as written. The same rule for readers holds: one that does not know the
+fields must not write the whole payload back (use `PATCH`). `mana2/1` carries
+no alts. No existing layout has either field. LDB-F92, LDB-F93, LDB-F94.
 
 ## 1.47 — A key may type two characters
 

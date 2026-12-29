@@ -91,6 +91,10 @@ export type { MagicIntent, MagicKey, ChiralKey, AdaptiveSwap, RawRule };
 export interface Alt {
   ngram: (string | null)[];
   fingers: (string | null)[];
+  /** LDB-F92 (API 1.48): used every time its letters are typed on the keys it names. Absent == false. Among always alts the array's order has a meaning. */
+  always?: boolean;
+  /** LDB-F93 (API 1.48): one item per `ngram` item, the copy of a mirrored letter this alt is about; null for every other item. Absent == every copy. */
+  copies?: ("left" | "right" | null)[];
 }
 
 // design/alts/07-format.md: a two-key chord -- both `keys` members are this
@@ -535,15 +539,19 @@ function validateMagicKeysUnique(p: Payload): ErrBody | null {
 //      (a unary ngram has exactly one literal)
 //   3. `fingers` has one entry per ngram item            -> /alts/i/fingers
 //   4. null in `fingers` exactly where the ngram has null -> /alts/i/fingers
-//   5. multigrams cannot repeat; unary key/finger pairs cannot repeat
-//                                                        -> /alts/i/ngram
+//   5. `copies`, when present, has one entry per ngram item, and null at the
+//      wildcard (LDB-F93)                                 -> /alts/i/copies
+//   6. multigrams cannot repeat; unary key/finger pairs cannot repeat. `copies`
+//      is part of what is compared (all null == absent)   -> /alts/i/ngram
 // That `fingers` entries are finger codes or null is the schema's rule (items
 // enum). A code equal to the key's own finger is NOT refused. Deliberately
 // NOT checked (akldb is permissive; the analyzers decide): an alt naming a
 // one-character combo's output key, and (LDB-F71, API 1.38, saltorbit
 // 2026-11-23) a literal item that is not one of this layout's keys -- e.g.
 // `"` (shifted `'`) or `∞`. Such an alt is stored and served as written;
-// a reader with no position for that character skips the alt.
+// a reader with no position for that character skips the alt. Nor is `copies`
+// compared with `magic.mirrored_keys`: a side on a letter that is not mirrored
+// is stored as written and means nothing.
 function validateAlts(alts: Alt[] | undefined): ErrBody | null {
   if (alts === undefined) return null;
   const seen = new Set<string>();
@@ -595,7 +603,26 @@ function validateAlts(alts: Alt[] | undefined): ErrBody | null {
         };
       }
     }
-    const id = ngram.length === 1 ? JSON.stringify([ngram, fingers]) : shown;
+    const copies = alt.copies;
+    if (copies !== undefined) {
+      if (copies.length !== ngram.length) {
+        return {
+          error: "invalid_payload",
+          message: `alts[].copies ${JSON.stringify(copies)} must have one entry per item of ngram ${shown} (${ngram.length}), got ${copies.length}`,
+          path: `${base}/copies`,
+        };
+      }
+      const wild = ngram.indexOf(null);
+      if (wild >= 0 && copies[wild] !== null) {
+        return {
+          error: "invalid_payload",
+          message: `alts[].copies ${JSON.stringify(copies)} must have null at position ${wild}, where ngram ${shown} has its wildcard`,
+          path: `${base}/copies`,
+        };
+      }
+    }
+    const sides = copies?.some((c) => c !== null) ? JSON.stringify(copies) : "";
+    const id = (ngram.length === 1 ? JSON.stringify([ngram, fingers]) : shown) + sides;
     if (seen.has(id)) {
       return { error: "invalid_payload", message: ngram.length === 1 ? `duplicate unary alt key/finger assignment ${shown} ${JSON.stringify(fingers)}` : `duplicate alts[].ngram ${shown}`, path: `${base}/ngram` };
     }

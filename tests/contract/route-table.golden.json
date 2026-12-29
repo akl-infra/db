@@ -4851,6 +4851,53 @@
                 "properties": {
                   "type": "object",
                   "fields": {
+                    "always": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "copies": {
+                      "type": "object",
+                      "fields": {
+                        "description": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "type": "object",
+                          "fields": {
+                            "oneOf": {
+                              "type": "array",
+                              "item": {
+                                "type": "object",
+                                "fields": {
+                                  "enum": {
+                                    "type": "array",
+                                    "item": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "maxItems": {
+                          "type": "number"
+                        },
+                        "minItems": {
+                          "type": "number"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "fingers": {
                       "type": "object",
                       "fields": {

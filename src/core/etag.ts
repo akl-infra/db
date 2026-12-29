@@ -284,7 +284,8 @@ export async function readHead(dbArg: StoreArg, stateKeys: readonly string[] = [
 //   route change, no migration; every payload valid before stays valid and reads the same.
 // 48 (2026-12-28, LDB-F90): spark/1's `magic.mirrored_keys[]` entry may carry `before` (contexts like `except`) and `dodge`
 //   ("left" | "right": dodge sfb / sfs on, the preferred copy on a tie). Stored as written, both together too; additive, no route
-//   change, no migration; every payload valid before stays valid, reads and hashes the same.
+//   change, no migration; every payload valid before stays valid, reads and hashes the same. Also `alts[].always` (boolean, LDB-F92) and
+//   `alts[].copies` ("left" | "right" | null per ngram item, LDB-F93), on the same terms.
 export const WIRE_VERSION = 48;
 
 export async function etagFor(headSeqValue: number, query: unknown): Promise<string> {

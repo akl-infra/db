@@ -27,7 +27,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it("[LDB-EM1] [LDB-F78] [LDB-F81] [LDB-F88] [LDB-F91] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
+  it("[LDB-EM1] [LDB-F78] [LDB-F81] [LDB-F88] [LDB-F91] [LDB-F94] the corpus covers every spark/1 feature (add a record when a new shape lands)", () => {
     const has = (f: (p: any) => boolean) => records.some((r) => f(r.payload));
     const magicKeys = (p: any): any[] => p.magic?.magic_keys ?? [];
     const checks: Record<string, boolean> = {
@@ -62,6 +62,7 @@ describe("[LDB-EM1] the shape corpus is what akldb accepts", () => {
       "two combos sharing a shift output (1.46)": has((p) => { const o = (p.combos ?? []).map((c: any) => c.output).filter((x: string) => x === "\u21e7" || x === "\u21ea"); return new Set(o).size < o.length; }),
       "key that types two characters (1.47)": has((p) => p.keys.some((k: any) => k.output === "th" && k.char === undefined) && ["t", "h"].every((c) => p.keys.some((k: any) => k.char === c))),
       "mirrored key with dodge and before (1.48)": has((p) => p.magic?.mirrored_keys?.some((k: any) => k.dodge && k.before?.length)),
+      "alt that is always, and alts on one copy each (1.48)": has((p) => p.alts?.some((a: any) => a.always) && p.alts?.some((a: any) => a.copies?.includes("left")) && p.alts?.some((a: any) => a.copies?.includes("right"))),
       "row 4": has((p) => p.keys.some((k: any) => k.row === 4)),
       "free key (no char)": has((p) => p.keys.some((k: any) => k.char === undefined)),
       "duplicate char": has((p) => { const c = p.keys.map((k: any) => k.char).filter(Boolean); return new Set(c).size < c.length; }),
