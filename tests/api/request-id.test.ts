@@ -1,7 +1,7 @@
 // [LDB-API4] [LDB-CORS4] Request ids and Server-Timing (API 1.39): a valid supplied id is echoed byte-equal, an invalid or
 // absent one is replaced with a fresh valid one, and every answer carries `Server-Timing: akldb;dur=<ms>` (shape only).
 import { SELF } from "../harness";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { effectiveRequestId, REQUEST_ID_RE, serverTiming } from "../../src/core/request-id";
 
 const TIMING = /^akldb;dur=\d+(\.\d)?$/;
@@ -17,6 +17,20 @@ function expectIdentified(res: Response, label: string, sent?: string): void {
 }
 
 describe("request ids", () => {
+  it("[LDB-FZ13] a minted id is drawn from the global crypto, so the differential fuzzer can seed it on both sides", () => {
+    const seeded = "00000000-0000-4000-8000-000000000001";
+    const spy = vi.spyOn(crypto, "randomUUID").mockReturnValue(seeded);
+    try {
+      expect(effectiveRequestId(undefined)).toBe(seeded);
+      expect(effectiveRequestId("bad id")).toBe(seeded);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(effectiveRequestId(GOOD)).toBe(GOOD);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("[LDB-API4] a valid supplied id is echoed byte-equal, on 200, 404, 304 and OPTIONS", async () => {
     const ok = await SELF.fetch("https://example.com/v1/meta", { headers: { "X-Request-ID": GOOD } });
     expect(ok.status).toBe(200);

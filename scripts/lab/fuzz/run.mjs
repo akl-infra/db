@@ -1,7 +1,7 @@
 // The differential fuzzer's runner (design/aws-port.md §5.1 item 2; lane L).
 // Drives the D1 Worker (the oracle: wrangler dev --local on d1-lab-entry.ts)
 // and the candidate (scripts/lab/serve-shim.mjs) with the same seeded request
-// stream, diffs every response (status, contract headers, body bytes) and,
+// stream, diffs every response (status, contract headers, minted request id, body bytes) and,
 // after each sequence, the full table state (the oracle's SQLite file vs the
 // candidate's export); after every step it asks the candidate to prove its
 // replica equals a fresh replay of the log (/__lab/check).
@@ -29,6 +29,7 @@ import path from "node:path";
 import url from "node:url";
 import { ADMIN, CONTRACT_HEADERS, LAB_CLIENT, LAB_PUB_RAW, findSqlite, firstDiff, loadDump, sh, signedHeaders, sqlLit, startFakeDiscord, waitReady } from "../p1-crawl-diff.mjs";
 import { canonRow, diffStates } from "../diff/state.mjs";
+import { fuzzCorpus, payloadFields } from "./corpus.mjs";
 import { comparableBody, comparableDump, maskStateRows } from "./dumpmask.mjs";
 import { Generator } from "./generator.mjs";
 import { makeRng, mixSeed } from "./rng.mjs";
@@ -36,7 +37,8 @@ import { makeRng, mixSeed } from "./rng.mjs";
 const REPO = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), "..", "..", "..");
 const CLOCK0 = Date.parse("2026-10-25T12:00:00.000Z");
 // content-length is added by workerd for buffered bodies but a Node server cannot know which bodies workerd would have buffered; the body bytes are compared anyway.
-const HEADERS_COMPARED = CONTRACT_HEADERS.filter((h) => h !== "content-length");
+// x-request-id is minted from the seeded stream (the first draw of each request), so a mint that leaves that stream on one side shows on every answer, by name, and not as a shifted layout id somewhere else (LDB-FZ13).
+const HEADERS_COMPARED = [...CONTRACT_HEADERS.filter((h) => h !== "content-length"), "x-request-id"];
 const NON_TABLES = /^(sqlite_|_cf_|d1_migrations$|mirror_queue$)/;
 
 function freePort() {
@@ -245,7 +247,7 @@ async function send(base, spec) {
   const r = await fetch(base + spec.path, { method: spec.method, headers: spec.headers, body: spec.body, redirect: "manual" });
   const body = Buffer.from(await r.arrayBuffer());
   const headers = {};
-  for (const h of CONTRACT_HEADERS) {
+  for (const h of HEADERS_COMPARED) {
     const v = r.headers.get(h);
     if (v !== null) headers[h] = v;
   }
@@ -339,8 +341,7 @@ export async function runFuzz(o) {
   const ignore = o.ignoreTables ?? [];
   const endpoint = o.ddbEndpoint ?? (mode === "shim" ? "http://127.0.0.1:18407" : "http://127.0.0.1:18307");
 
-  const fixture = JSON.parse(fs.readFileSync(path.join(REPO, "tests/fixtures/seed-upstream-100.dump.json"), "utf8"));
-  const corpus = fixture.layout_formats.filter((f) => f.lineage === "spark").map((f) => JSON.parse(f.payload_json));
+  const corpus = fuzzCorpus(REPO);
 
   log(`work dir ${workDir}`);
   const template = await buildTemplate(workDir, o.dump);
@@ -355,7 +356,7 @@ export async function runFuzz(o) {
   const tableHashes = (st) => Object.fromEntries(Object.keys(st).sort().map((t) => [t, sha(JSON.stringify(st[t].map(canonRow).sort()))]));
   const canonState = (st) => JSON.stringify(Object.keys(st).sort().map((t) => [t, st[t].map(canonRow).sort()]));
 
-  const report = { mode, seeds: o.seeds, from, sequences: o.sequences, sequences_run: 0, reset_ms: 0, steps: o.steps, requests: 0, steps_run: 0, checks: 0, state_diffs_run: 0, diffs: [], restarts: { every: restartEvery, mode: restartMode, by_mode: {}, by_path: {}, state_diffs: 0, checks: 0 }, by_label: {}, statuses: {}, ok_by_label: {}, started: new Date().toISOString() };
+  const report = { mode, seeds: o.seeds, from, sequences: o.sequences, sequences_run: 0, reset_ms: 0, steps: o.steps, requests: 0, steps_run: 0, checks: 0, state_diffs_run: 0, diffs: [], restarts: { every: restartEvery, mode: restartMode, by_mode: {}, by_path: {}, state_diffs: 0, checks: 0 }, by_label: {}, statuses: {}, ok_by_label: {}, accepted_fields: {}, started: new Date().toISOString() };
   const addDiff = (d) => {
     d.repro = `node scripts/lab/fuzz/fuzz.mjs --seeds ${d.seed} --from ${d.sequence} --sequences 1 --steps ${o.steps}${mode === "self" ? " --mode self" : mode === "shim" ? ` --mode shim${o.shimLog === "ddb" ? " --shim-log ddb" : ""}${o.faultRate ? ` --fault-rate ${o.faultRate}` : ""}${restartEvery > 0 ? ` --restart-every ${restartEvery} --restart-mode ${restartMode}` : ""}` : ""}`;
     report.diffs.push(d);
@@ -430,6 +431,7 @@ export async function runFuzz(o) {
             }
             report.statuses[ra.status] = (report.statuses[ra.status] ?? 0) + 1;
             if (ra.status < 300) report.ok_by_label[step.label] = (report.ok_by_label[step.label] ?? 0) + 1;
+            if (ra.status < 300 && step.json?.payload !== undefined) for (const f of payloadFields(step.json.payload)) report.accepted_fields[f] = (report.accepted_fields[f] ?? 0) + 1;
             gen.observe(step, { status: ra.status, json, etag: ra.headers.etag });
 
             // The conditional half of every ETag'd read: both must agree on the same If-None-Match.
@@ -475,7 +477,7 @@ export async function runFuzz(o) {
             const [sa, sb] = [await A.state(), await B.state()];
             transcript?.write(JSON.stringify({ seed, sequence, state: sha(canonState(maskStateRows(sa))), state_b: sha(canonState(maskStateRows(sb))), tables: tableHashes(maskStateRows(sa)), rows: process.env.FUZZ_TRANSCRIPT_TABLE ? maskStateRows(sa)[process.env.FUZZ_TRANSCRIPT_TABLE] : undefined }) + "\n");
             const sd = diffStates(maskStateRows(sa), maskStateRows(sb), ignore);
-            if (sd.length > 0) addDiff({ seed, sequence, step: stepNo, kind: "state", problems: sd.map((d) => `${d.table}: ${d.rows[0]} vs ${d.rows[1]} rows; oracle-only ${JSON.stringify(d.only_oracle)}; other-only ${JSON.stringify(d.only_other)}`) });
+            if (sd.length > 0) addDiff({ seed, sequence, step: o.steps - 1, kind: "state", problems: sd.map((d) => `${d.table}: ${d.rows[0]} vs ${d.rows[1]} rows; oracle-only ${JSON.stringify(d.only_oracle)}; other-only ${JSON.stringify(d.only_other)}`) });
           }
         }
         // What the candidate went through: injected log faults and replica retries (proof the faults really fired).
@@ -499,6 +501,9 @@ export async function runFuzz(o) {
   }
   report.finished = new Date().toISOString();
   report.ok = report.diffs.length === 0;
+  // Fields the corpus has and no accepted write carried: the verdict says nothing about these. Expected in a short run.
+  report.unwritten_fields = [...new Set(corpus.flatMap(payloadFields))].filter((f) => report.accepted_fields[f] === undefined).sort();
+  if (report.unwritten_fields.length > 0) log(`fields no accepted write carried: ${report.unwritten_fields.join(", ")}`);
   fs.writeFileSync(path.join(outDir, "fuzz-report.json"), JSON.stringify(report, null, 2));
   log(`${report.steps_run} steps, ${report.requests} requests, ${report.checks} catalog/index checks, ${report.state_diffs_run} state diffs, ${report.diffs.length} diffs -> ${report.ok ? "IDENTICAL" : "DIFFERENT"}; report ${path.join(outDir, "fuzz-report.json")}`);
   return report;
